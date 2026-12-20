@@ -1,6 +1,7 @@
 /** Typed REST & WebSocket API client for the SARA FastAPI backend. */
 
 import type {
+  CodegenResponse,
   CompetitionRulesConfig,
   E2AnalyticsResponse,
   E5AnalyticsResponse,
@@ -57,6 +58,12 @@ export const saraApi = {
     jsonFetch<MissionConfig>("/api/missions/mirror", {
       method: "POST",
       body: JSON.stringify({ mission, target_direction: targetDirection })
+    }),
+
+  generateCommandCode: (mission: MissionConfig, language: "python" | "cpp") =>
+    jsonFetch<CodegenResponse>("/api/missions/codegen", {
+      method: "POST",
+      body: JSON.stringify({ mission, language })
     }),
 
   evaluateSpline: (waypoints: Waypoint3D[], vehicleId: string, arenaPreset: string) =>

@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 from sara_sim.config.schemas import ArenaBoundsConfig, MissionConfig
 from sara_sim.core.types import EstimatedState, EventRecord, FaultCode, FSMState, SensorFrame
+from sara_sim.gnc.commands import CommandContext, NamedCommandRegistry, named_commands
 from sara_sim.planning.mission import EventTriggerResult
 
 
@@ -45,11 +46,13 @@ class AutonomousFSM:
         mission: MissionConfig,
         arena: ArenaBoundsConfig,
         corridor_length_m: float = 10.0,
+        command_registry: NamedCommandRegistry | None = None,
     ) -> None:
         self.mission = mission
         self.arena = arena
         self.limits = mission.safety_limits
         self.corridor_length_m = corridor_length_m
+        self.command_registry = command_registry if command_registry is not None else named_commands
 
         self.state = FSMState.IDLE
         self.active_fault = FaultCode.NONE
@@ -269,14 +272,19 @@ class AutonomousFSM:
                 )
             )
 
-        # Process newly triggered path event markers
+        # Process newly triggered path event markers & invoke registered external commands
+        hatch_cmd = False
+        rocket_cmd = False
+        hold_pitch_surface = False
+
         for trig in triggered_markers:
             mk = trig.marker
+            cmd_key = (mk.command_name or mk.name).strip() or mk.name
             events.append(
                 EventRecord(
                     time_s=time_s,
                     code=f"EVENT_{mk.event_type}",
-                    detail=f"Marker '{mk.name}' at s={trig.arc_length_m:.2f} m",
+                    detail=(f"Marker '{mk.name}' (cmd='{cmd_key}') at s={trig.arc_length_m:.2f} m"),
                 )
             )
             if mk.event_type == "SET_SPEED" and "speed_mps" in mk.params:
@@ -296,6 +304,23 @@ class AutonomousFSM:
                         detail=f"Target pitch +{self._launch_pitch_deg:.1f} deg.",
                     )
                 )
+            elif mk.event_type == "OPEN_HATCH":
+                if z_m <= self.limits.surface_depth_threshold_m + 0.20:
+                    hatch_cmd = True
+                    self.state = FSMState.HATCH_OPEN
+            elif mk.event_type == "RELEASE_ROCKET":
+                pitch_ok = (
+                    self.limits.hatch_pitch_min_deg <= pitch_deg <= self.limits.hatch_pitch_max_deg
+                )
+                if (
+                    sensor.hatch_limit_switch_open
+                    and z_m <= self.limits.surface_depth_threshold_m + 0.20
+                    and pitch_ok
+                ):
+                    hatch_cmd = True
+                    rocket_cmd = True
+                    self._rocket_cmd_sent = True
+                    self.state = FSMState.ROCKET_RELEASE
             elif mk.event_type == "MISSION_STOP":
                 self.state = FSMState.COMPLETE
                 events.append(
@@ -306,10 +331,57 @@ class AutonomousFSM:
                     )
                 )
 
+            # Dispatch PathPlanner-style external named command handler if registered
+            ctx = CommandContext(
+                time_s=time_s,
+                marker_name=mk.name,
+                command_name=cmd_key,
+                event_type=mk.event_type,
+                arc_length_m=trig.arc_length_m,
+                pos_ned_m=est.pos_ned_m.copy(),
+                vel_body_mps=est.vel_body_mps.copy(),
+                euler_deg=(
+                    math.degrees(float(est.euler_rad[0])),
+                    pitch_deg,
+                    math.degrees(float(est.euler_rad[2])),
+                ),
+                fsm_state=self.state,
+                params=dict(mk.params),
+            )
+            executed, cmd_res = self.command_registry.execute(cmd_key, ctx)
+            if executed and cmd_res is not None:
+                if cmd_res.clear_speed_override:
+                    self._speed_override_mps = None
+                elif cmd_res.speed_override_mps is not None:
+                    self._speed_override_mps = float(cmd_res.speed_override_mps)
+                if cmd_res.clear_depth_override:
+                    self._depth_override_m = None
+                elif cmd_res.depth_override_m is not None:
+                    self._depth_override_m = float(cmd_res.depth_override_m)
+                if cmd_res.hatch_open_cmd and z_m <= self.limits.surface_depth_threshold_m + 0.20:
+                    hatch_cmd = True
+                pitch_ok = (
+                    self.limits.hatch_pitch_min_deg <= pitch_deg <= self.limits.hatch_pitch_max_deg
+                )
+                if (
+                    cmd_res.rocket_release_cmd
+                    and sensor.hatch_limit_switch_open
+                    and z_m <= self.limits.surface_depth_threshold_m + 0.20
+                    and pitch_ok
+                ):
+                    rocket_cmd = True
+                    self._rocket_cmd_sent = True
+                if cmd_res.mission_stop:
+                    self.state = FSMState.COMPLETE
+                events.append(
+                    EventRecord(
+                        time_s=time_s,
+                        code=f"COMMAND_{cmd_key}",
+                        detail=cmd_res.log_detail or f"Executed external command '{cmd_key}'.",
+                    )
+                )
+
         # Nominal state progression
-        hatch_cmd = False
-        rocket_cmd = False
-        hold_pitch_surface = False
 
         if self.state == FSMState.SURFACE_START:
             self.state = FSMState.DIVE_CORRIDOR

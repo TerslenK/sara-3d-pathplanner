@@ -16,6 +16,7 @@ from sara_sim.core.types import (
     FSMState,
     SensorFrame,
 )
+from sara_sim.gnc.commands import NamedCommandRegistry
 from sara_sim.gnc.controllers import CascadedAUVController, ControllerGains, ControlOutput
 from sara_sim.gnc.fsm import AutonomousFSM
 from sara_sim.gnc.guidance import GuidanceRef, ILOS3DGains, ILOS3DGuidance
@@ -46,6 +47,7 @@ class GNCStack:
         guidance_gains: ILOS3DGains | None = None,
         water_density_kg_m3: float = 1025.0,
         corridor_length_m: float = 10.0,
+        command_registry: NamedCommandRegistry | None = None,
     ) -> None:
         self.vehicle = vehicle
         self.mission_plan = mission_plan
@@ -57,6 +59,7 @@ class GNCStack:
             mission=mission_plan.config,
             arena=arena,
             corridor_length_m=corridor_length_m,
+            command_registry=command_registry,
         )
 
     @classmethod

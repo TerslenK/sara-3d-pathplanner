@@ -709,6 +709,7 @@ class Waypoint3DConfig(BaseModel):
 class EventMarkerConfig(BaseModel):
     name: str
     event_type: Literal[
+        "CUSTOM",
         "SET_SPEED",
         "HOLD_DEPTH",
         "START_LAUNCH_ASCENT",
@@ -717,6 +718,14 @@ class EventMarkerConfig(BaseModel):
         "LOG_TAG",
         "MISSION_STOP",
     ]
+    command_name: str | None = Field(
+        default=None,
+        description="External named command/function identifier invoked when this marker fires.",
+    )
+    color: str | None = Field(
+        default=None,
+        description="Optional hex accent color for 3D mission editor visualization.",
+    )
     trigger_mode: Literal["arc_length", "sphere", "plane"] = "arc_length"
     arc_length_m: float | None = None
     center_ned_m: tuple[float, float, float] | None = None

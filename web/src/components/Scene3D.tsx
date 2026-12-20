@@ -15,7 +15,9 @@ import { useEditorStore } from "../store/useEditorStore";
 import type {
   ArenaBounds,
   CompetitionRulesConfig,
+  EventMarker,
   FinLayout,
+  SplinePoint,
   TelemetryFrame,
   WaveModel,
   Waypoint3D
@@ -826,6 +828,271 @@ function PlannedSplineEditor({
   );
 }
 
+/** Color palette for event marker types in 3D viewport & Inspector. */
+export function markerAccentColor(mk: EventMarker): string {
+  if (mk.color) return mk.color;
+  switch (mk.event_type) {
+    case "CUSTOM":
+      return "#ec4899";
+    case "SET_SPEED":
+      return "#22d3ee";
+    case "HOLD_DEPTH":
+      return "#a855f7";
+    case "START_LAUNCH_ASCENT":
+      return "#f97316";
+    case "OPEN_HATCH":
+    case "RELEASE_ROCKET":
+      return "#ef4444";
+    case "MISSION_STOP":
+      return "#10b981";
+    default:
+      return "#fbbf24";
+  }
+}
+
+/** Interpolate exact NED (x, y, z) along evaluated spline points at arc length s_m. */
+export function sampleSplineNedAtS(
+  points: SplinePoint[],
+  sM: number
+): [number, number, number] {
+  if (points.length === 0) return [0, 0, 2];
+  if (sM <= points[0].s_m) return [points[0].x_m, points[0].y_m, points[0].z_m];
+  const last = points[points.length - 1];
+  if (sM >= last.s_m) return [last.x_m, last.y_m, last.z_m];
+  for (let i = 1; i < points.length; i++) {
+    const p1 = points[i];
+    if (p1.s_m >= sM) {
+      const p0 = points[i - 1];
+      const ds = p1.s_m - p0.s_m;
+      const frac = ds > 1e-6 ? (sM - p0.s_m) / ds : 0;
+      return [
+        p0.x_m + frac * (p1.x_m - p0.x_m),
+        p0.y_m + frac * (p1.y_m - p0.y_m),
+        p0.z_m + frac * (p1.z_m - p0.z_m)
+      ];
+    }
+  }
+  return [last.x_m, last.y_m, last.z_m];
+}
+
+/** Project any 3D NED point onto the nearest arc-length s_m along evaluated spline points. */
+function projectNedToSplineS(points: SplinePoint[], x: number, y: number, z: number): number {
+  if (points.length === 0) return 0;
+  let bestS = points[0].s_m;
+  let bestD2 = Infinity;
+  for (const p of points) {
+    const dx = p.x_m - x;
+    const dy = p.y_m - y;
+    const dz = p.z_m - z;
+    const d2 = dx * dx + dy * dy + dz * dz;
+    if (d2 < bestD2) {
+      bestD2 = d2;
+      bestS = p.s_m;
+    }
+  }
+  return Number(bestS.toFixed(2));
+}
+
+/** Interactive 3D Event Markers (Path pins, 3D spheres & crossing gates) with drag gizmo. */
+function EventMarkers3D({
+  markers,
+  onDraggingChange
+}: {
+  markers: EventMarker[];
+  onDraggingChange: (dragging: boolean) => void;
+}) {
+  const splineEval = useEditorStore((s) => s.splineEval);
+  const selectedMarkerIdx = useEditorStore((s) => s.selectedMarkerIndex);
+  const setSelectedMarker = useEditorStore((s) => s.setSelectedMarker);
+  const updateEventMarker = useEditorStore((s) => s.updateEventMarker);
+
+  const proxyRef = useRef<THREE.Group | null>(null);
+  const [proxyObj, setProxyObj] = useState<THREE.Object3D | null>(null);
+  const draggingRef = useRef(false);
+  const [liveBadge, setLiveBadge] = useState<string | null>(null);
+
+  const pts = splineEval?.points ?? [];
+
+  const markerPositionsNed = useMemo<Array<[number, number, number]>>(
+    () =>
+      markers.map((mk) => {
+        if (mk.trigger_mode === "arc_length") {
+          return sampleSplineNedAtS(pts, mk.arc_length_m ?? 0);
+        }
+        return mk.center_ned_m ?? [10, 0, 2];
+      }),
+    [markers, pts]
+  );
+
+  const selectedMk = selectedMarkerIdx !== null ? markers[selectedMarkerIdx] ?? null : null;
+  const selectedPosThree = useMemo<[number, number, number] | null>(() => {
+    if (selectedMarkerIdx === null || !markerPositionsNed[selectedMarkerIdx]) return null;
+    const [nx, ny, nz] = markerPositionsNed[selectedMarkerIdx];
+    return nedToThreeVec(nx, ny, nz);
+  }, [selectedMarkerIdx, markerPositionsNed]);
+
+  useEffect(() => {
+    if (proxyRef.current && selectedPosThree && !draggingRef.current) {
+      proxyRef.current.position.set(selectedPosThree[0], selectedPosThree[1], selectedPosThree[2]);
+      setProxyObj(proxyRef.current);
+    }
+  }, [selectedPosThree]);
+
+  const updateBadge = () => {
+    if (!proxyRef.current || !selectedMk || !draggingRef.current) return;
+    const p = proxyRef.current.position;
+    const [nx, ny, nz] = threeToNedVec(p.x, p.y, p.z);
+    if (selectedMk.trigger_mode === "arc_length") {
+      const sProj = projectNedToSplineS(pts, nx, ny, Math.max(0, nz));
+      setLiveBadge(`s = ${sProj.toFixed(1)} m`);
+    } else {
+      setLiveBadge(`X ${nx.toFixed(1)} · Y ${ny.toFixed(1)} · Z ${Math.max(0, nz).toFixed(1)}m`);
+    }
+  };
+
+  const commitDrag = () => {
+    if (!proxyRef.current || selectedMarkerIdx === null || !selectedMk) return;
+    const p = proxyRef.current.position;
+    const [nx, ny, nz] = threeToNedVec(p.x, p.y, p.z);
+    const zClamped = Number(Math.max(0, nz).toFixed(2));
+    if (selectedMk.trigger_mode === "arc_length") {
+      const sProj = projectNedToSplineS(pts, nx, ny, zClamped);
+      const [sx, sy, sz] = sampleSplineNedAtS(pts, sProj);
+      const [tx, ty, tz] = nedToThreeVec(sx, sy, sz);
+      proxyRef.current.position.set(tx, ty, tz);
+      updateEventMarker(selectedMarkerIdx, { arc_length_m: sProj });
+    } else {
+      updateEventMarker(selectedMarkerIdx, {
+        center_ned_m: [Number(nx.toFixed(2)), Number(ny.toFixed(2)), zClamped]
+      });
+    }
+  };
+
+  const planeQuatFromNormal = (normalNed: [number, number, number] | null) => {
+    const n = normalNed ?? [1, 0, 0];
+    const [tx, ty, tz] = nedToThreeVec(n[0], n[1], n[2]);
+    const v = new THREE.Vector3(tx, ty, tz);
+    if (v.lengthSq() < 1e-6) return new THREE.Quaternion();
+    v.normalize();
+    return new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), v);
+  };
+
+  const renderMarkerBody = (mk: EventMarker, isSel: boolean) => {
+    const color = markerAccentColor(mk);
+    const label = (mk.command_name || mk.name || "marker").trim();
+    return (
+      <>
+        {/* Central diamond beacon */}
+        <mesh>
+          <octahedronGeometry args={[isSel ? 0.42 : 0.32]} />
+          <meshStandardMaterial
+            color={color}
+            emissive={color}
+            emissiveIntensity={isSel ? 0.55 : 0.28}
+            roughness={0.25}
+          />
+        </mesh>
+        {/* Flagpole & pennant for crisp visibility in 3D */}
+        <mesh position={[0, 0.72, 0]}>
+          <cylinderGeometry args={[0.03, 0.03, 1.15, 8]} />
+          <meshBasicMaterial color={color} />
+        </mesh>
+        <mesh position={[0.28, 1.12, 0]}>
+          <boxGeometry args={[0.52, 0.28, 0.04]} />
+          <meshStandardMaterial color={color} emissive={color} emissiveIntensity={0.35} />
+        </mesh>
+        {/* 3D proximity sphere volume */}
+        {mk.trigger_mode === "sphere" && (
+          <mesh>
+            <sphereGeometry args={[Math.max(0.3, mk.radius_m ?? 1.5), 20, 14]} />
+            <meshBasicMaterial
+              color={color}
+              transparent
+              opacity={isSel ? 0.22 : 0.12}
+              wireframe={!isSel}
+              depthWrite={false}
+            />
+          </mesh>
+        )}
+        {/* 3D crossing gate plane */}
+        {mk.trigger_mode === "plane" && (
+          <mesh quaternion={planeQuatFromNormal(mk.plane_normal_ned)}>
+            <planeGeometry args={[5.5, 3.5]} />
+            <meshBasicMaterial
+              color={color}
+              transparent
+              opacity={isSel ? 0.28 : 0.16}
+              side={THREE.DoubleSide}
+              depthWrite={false}
+            />
+          </mesh>
+        )}
+        <Text position={[0, 1.62, 0]} fontSize={0.5} color={isSel ? "#ffffff" : color}>
+          {label}
+        </Text>
+      </>
+    );
+  };
+
+  return (
+    <group>
+      {markers.map((mk, idx) => {
+        const isSel = idx === selectedMarkerIdx;
+        if (isSel) return null;
+        const [nx, ny, nz] = markerPositionsNed[idx];
+        return (
+          <group
+            key={`mk-${idx}`}
+            position={nedToThreeVec(nx, ny, nz)}
+            onClick={(e) => {
+              e.stopPropagation();
+              setSelectedMarker(idx);
+            }}
+          >
+            {renderMarkerBody(mk, false)}
+          </group>
+        );
+      })}
+
+      {/* Live draggable proxy for selected marker */}
+      <group ref={proxyRef}>
+        {selectedMk && (
+          <>
+            {renderMarkerBody(selectedMk, true)}
+            {liveBadge && (
+              <Html position={[0, 2.25, 0]} center>
+                <div className="hud-tag">{liveBadge}</div>
+              </Html>
+            )}
+          </>
+        )}
+      </group>
+
+      {proxyObj && selectedPosThree && selectedMk && (
+        <TransformControls
+          key={`marker-gizmo-${selectedMarkerIdx}`}
+          object={proxyObj}
+          mode="translate"
+          space="world"
+          size={0.74}
+          onObjectChange={updateBadge}
+          onMouseDown={() => {
+            draggingRef.current = true;
+            onDraggingChange(true);
+            updateBadge();
+          }}
+          onMouseUp={() => {
+            draggingRef.current = false;
+            onDraggingChange(false);
+            setLiveBadge(null);
+            commitDrag();
+          }}
+        />
+      )}
+    </group>
+  );
+}
+
 /** 3D SARA torpedo hull + opening nose hatch + X/+ tail fins + model rocket mesh. */
 function SaraVehicleAndRocket({
   frame,
@@ -1079,6 +1346,7 @@ export function Scene3D() {
   const finLayout = useEditorStore((s) => s.finLayout);
   const showPlanned = useEditorStore((s) => s.showPlanned);
   const showOverlays = useEditorStore((s) => s.showOverlays);
+  const showMarkers = useEditorStore((s) => s.showMarkers);
   const enableWaves = useEditorStore((s) => s.enableWaves);
   const waveModel = useEditorStore((s) => s.waveModel);
   const significantWaveHeightM = useEditorStore((s) => s.significantWaveHeightM);
@@ -1122,6 +1390,10 @@ export function Scene3D() {
 
         {showPlanned && (
           <PlannedSplineEditor waypoints={mission.waypoints} onDraggingChange={setDragging} />
+        )}
+
+        {showMarkers && mission.event_markers.length > 0 && (
+          <EventMarkers3D markers={mission.event_markers} onDraggingChange={setDragging} />
         )}
 
         <MultiTrackOverlay />

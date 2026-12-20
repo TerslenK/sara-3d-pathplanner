@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { useEditorStore } from "../store/useEditorStore";
-import type { FinLayout, TurnDirection, WaveModel } from "../types/sara";
+import type { EventMarker, FinLayout, TurnDirection, WaveModel } from "../types/sara";
 import {
   AnalyticsIcon,
   ChevronIcon,
+  CloseIcon,
+  CodeIcon,
   LockIcon,
   MoveIcon,
   PlusIcon,
@@ -14,6 +16,7 @@ import {
   UnlockIcon,
   UploadIcon
 } from "./Icons";
+import { markerAccentColor, sampleSplineNedAtS } from "./Scene3D";
 
 function ToggleSwitch({
   label,
@@ -77,8 +80,18 @@ function waypointFriendlyName(idx: number, total: number): string {
   return `Waypoint ${idx}`;
 }
 
+function parseParamInput(raw: string): unknown {
+  const trimmed = raw.trim();
+  if (trimmed === "true") return true;
+  if (trimmed === "false") return false;
+  if (trimmed !== "" && !Number.isNaN(Number(trimmed))) return Number(trimmed);
+  return raw;
+}
+
 export function InspectorPanel() {
   const [mappingId, setMappingId] = useState<string>("default_sd_mapping");
+  const [newParamKey, setNewParamKey] = useState<string>("");
+  const [newParamVal, setNewParamVal] = useState<string>("");
 
   const uiMode = useEditorStore((s) => s.uiMode);
   const inspectorOpen = useEditorStore((s) => s.inspectorOpen);
@@ -90,6 +103,7 @@ export function InspectorPanel() {
   const mission = useEditorStore((s) => s.mission);
   const splineEval = useEditorStore((s) => s.splineEval);
   const selectedIdx = useEditorStore((s) => s.selectedWpIndex);
+  const selectedMarkerIdx = useEditorStore((s) => s.selectedMarkerIndex);
   const gizmoTarget = useEditorStore((s) => s.gizmoTarget);
   const gizmoMode = useEditorStore((s) => s.gizmoMode);
   const lockedWaypoints = useEditorStore((s) => s.lockedWaypoints);
@@ -117,14 +131,17 @@ export function InspectorPanel() {
   const showOverlays = useEditorStore((s) => s.showOverlays);
   const showHandles = useEditorStore((s) => s.showHandles);
   const showGhostAuvs = useEditorStore((s) => s.showGhostAuvs);
+  const showMarkers = useEditorStore((s) => s.showMarkers);
 
   const setUiMode = useEditorStore((s) => s.setUiMode);
   const setAnalyticsOpen = useEditorStore((s) => s.setAnalyticsOpen);
+  const setCodeModalOpen = useEditorStore((s) => s.setCodeModalOpen);
   const loadArenaPreset = useEditorStore((s) => s.loadArenaPreset);
   const setVehicleOverride = useEditorStore((s) => s.setVehicleOverride);
   const resetVehicleOverrides = useEditorStore((s) => s.resetVehicleOverrides);
   const saveVehicleDesign = useEditorStore((s) => s.saveVehicleDesign);
   const setSelectedWp = useEditorStore((s) => s.setSelectedWp);
+  const setSelectedMarker = useEditorStore((s) => s.setSelectedMarker);
   const setGizmoMode = useEditorStore((s) => s.setGizmoMode);
   const toggleWaypointLock = useEditorStore((s) => s.toggleWaypointLock);
   const updateWaypoint = useEditorStore((s) => s.updateWaypoint);
@@ -145,6 +162,445 @@ export function InspectorPanel() {
   if (!mission || !inspectorOpen) return null;
   const ev = simResult?.evaluation ?? null;
   const isAdvanced = uiMode === "advanced";
+  const maxSplineS = Math.max(1, splineEval?.total_length_m ?? 60);
+
+  const switchMarkerTriggerMode = (
+    idx: number,
+    mk: EventMarker,
+    nextMode: EventMarker["trigger_mode"]
+  ) => {
+    const pts = splineEval?.points ?? [];
+    const fallbackCenter =
+      mk.center_ned_m ?? sampleSplineNedAtS(pts, mk.arc_length_m ?? maxSplineS * 0.45);
+    if (nextMode === "arc_length") {
+      updateEventMarker(idx, {
+        trigger_mode: "arc_length",
+        arc_length_m: mk.arc_length_m ?? Number((maxSplineS * 0.45).toFixed(1))
+      });
+    } else if (nextMode === "sphere") {
+      updateEventMarker(idx, {
+        trigger_mode: "sphere",
+        center_ned_m: [
+          Number(fallbackCenter[0].toFixed(2)),
+          Number(fallbackCenter[1].toFixed(2)),
+          Number(fallbackCenter[2].toFixed(2))
+        ],
+        radius_m: mk.radius_m ?? 1.8
+      });
+    } else {
+      updateEventMarker(idx, {
+        trigger_mode: "plane",
+        center_ned_m: [
+          Number(fallbackCenter[0].toFixed(2)),
+          Number(fallbackCenter[1].toFixed(2)),
+          Number(fallbackCenter[2].toFixed(2))
+        ],
+        plane_normal_ned: mk.plane_normal_ned ?? [1, 0, 0]
+      });
+    }
+  };
+
+  const markersTree = (
+    <div className="wp-tree">
+      {mission.event_markers.length === 0 && (
+        <div style={{ fontSize: 12, color: "var(--muted)", padding: "2px 0" }}>
+          No markers yet. Click <strong>+</strong> to drop a custom command marker onto the 3D path.
+        </div>
+      )}
+      {mission.event_markers.map((mk, idx) => {
+        const isSel = idx === selectedMarkerIdx;
+        const accent = markerAccentColor(mk);
+        const cmdLabel = (mk.command_name || mk.name || "marker").trim();
+        const trigLabel =
+          mk.trigger_mode === "arc_length"
+            ? `s = ${(mk.arc_length_m ?? 0).toFixed(1)} m`
+            : mk.trigger_mode === "sphere"
+              ? `3D Zone r=${(mk.radius_m ?? 1.5).toFixed(1)}m`
+              : `Gate x=${(mk.center_ned_m?.[0] ?? 0).toFixed(1)}m`;
+
+        const updateParam = (key: string, val: unknown) => {
+          updateEventMarker(idx, { params: { ...mk.params, [key]: val } });
+        };
+        const removeParam = (key: string) => {
+          const next = { ...mk.params };
+          delete next[key];
+          updateEventMarker(idx, { params: next });
+        };
+
+        return (
+          <div key={idx} className={isSel ? "wp-card selected" : "wp-card"}>
+            <div
+              className="wp-row"
+              onClick={() => setSelectedMarker(isSel ? null : idx)}
+            >
+              <div className="wp-row-main">
+                <span
+                  className="wp-badge"
+                  style={{ background: `${accent}26`, color: accent, border: `1px solid ${accent}66` }}
+                >
+                  ★
+                </span>
+                <div className="wp-title-col">
+                  <span className="wp-name">{cmdLabel}</span>
+                  <span className="wp-coords">
+                    {mk.event_type} · {trigLabel}
+                  </span>
+                </div>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
+                <button
+                  className="icon-btn-xs"
+                  title="Remove marker"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    deleteEventMarker(idx);
+                  }}
+                >
+                  <TrashIcon />
+                </button>
+                <ChevronIcon size={13} open={isSel} />
+              </div>
+            </div>
+
+            {isSel && (
+              <div className="wp-editor-body">
+                <div style={{ display: "flex", alignItems: "flex-end", gap: 6 }}>
+                  <label className="field-label" style={{ flex: 1 }}>
+                    Command / Function Name
+                    <input
+                      className="field-input"
+                      type="text"
+                      placeholder="e.g. deploy_beacon"
+                      value={mk.command_name ?? mk.name}
+                      onChange={(e) =>
+                        updateEventMarker(idx, {
+                          name: e.target.value,
+                          command_name: e.target.value
+                        })
+                      }
+                    />
+                  </label>
+                  <div style={{ display: "flex", gap: 3, paddingBottom: 6 }} title="Marker color">
+                    {["#ec4899", "#22d3ee", "#a855f7", "#f97316", "#10b981", "#fbbf24"].map(
+                      (swatch) => (
+                        <button
+                          key={swatch}
+                          type="button"
+                          onClick={() => updateEventMarker(idx, { color: swatch })}
+                          style={{
+                            width: 14,
+                            height: 14,
+                            borderRadius: "50%",
+                            border: accent === swatch ? "2px solid #ffffff" : "1px solid rgba(255,255,255,0.22)",
+                            background: swatch,
+                            cursor: "pointer",
+                            padding: 0
+                          }}
+                          title={`Set marker color ${swatch}`}
+                        />
+                      )
+                    )}
+                  </div>
+                </div>
+
+                <label className="field-label">
+                  Action Type
+                  <select
+                    className="field-select"
+                    value={mk.event_type}
+                    onChange={(e) => {
+                      const nextType = e.target.value as EventMarker["event_type"];
+                      const nextParams = { ...mk.params };
+                      if (nextType === "SET_SPEED" && nextParams.speed_mps === undefined) {
+                        nextParams.speed_mps = 1.6;
+                      } else if (nextType === "HOLD_DEPTH" && nextParams.depth_m === undefined) {
+                        nextParams.depth_m = 2.5;
+                      } else if (
+                        nextType === "START_LAUNCH_ASCENT" &&
+                        nextParams.target_pitch_deg === undefined
+                      ) {
+                        nextParams.target_pitch_deg = 30.0;
+                        nextParams.ascent_speed_mps = 2.6;
+                      }
+                      updateEventMarker(idx, { event_type: nextType, params: nextParams });
+                    }}
+                  >
+                    <option value="CUSTOM">CUSTOM (External Function)</option>
+                    <option value="SET_SPEED">SET_SPEED (Override Surge)</option>
+                    <option value="HOLD_DEPTH">HOLD_DEPTH (Override Depth)</option>
+                    <option value="START_LAUNCH_ASCENT">START_LAUNCH_ASCENT</option>
+                    <option value="OPEN_HATCH">OPEN_HATCH</option>
+                    <option value="RELEASE_ROCKET">RELEASE_ROCKET</option>
+                    <option value="LOG_TAG">LOG_TAG (Telemetry Event)</option>
+                    <option value="MISSION_STOP">MISSION_STOP (Safe Shutdown)</option>
+                  </select>
+                </label>
+
+                {/* Trigger Mode selector */}
+                <div className="segmented block">
+                  {(
+                    [
+                      ["arc_length", "Path s"],
+                      ["sphere", "3D Zone"],
+                      ["plane", "Gate"]
+                    ] as const
+                  ).map(([mode, label]) => (
+                    <button
+                      key={mode}
+                      className={mk.trigger_mode === mode ? "seg-btn active" : "seg-btn"}
+                      onClick={() => switchMarkerTriggerMode(idx, mk, mode)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                {mk.trigger_mode === "arc_length" && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                    <div className="field-inline" style={{ fontSize: 11 }}>
+                      <span>Path Position s (drag pin in 3D)</span>
+                      <span style={{ fontVariantNumeric: "tabular-nums" }}>
+                        {(mk.arc_length_m ?? 0).toFixed(1)} / {maxSplineS.toFixed(1)} m
+                      </span>
+                    </div>
+                    <input
+                      className="path-slider"
+                      type="range"
+                      min={0}
+                      max={Number(maxSplineS.toFixed(1))}
+                      step={0.2}
+                      value={mk.arc_length_m ?? 0}
+                      onChange={(e) =>
+                        updateEventMarker(idx, { arc_length_m: Number(e.target.value) })
+                      }
+                    />
+                  </div>
+                )}
+
+                {(mk.trigger_mode === "sphere" || mk.trigger_mode === "plane") && (() => {
+                  const c = mk.center_ned_m ?? [10, 0, 2];
+                  return (
+                    <div className="field-grid-2">
+                      <label className="field-label">
+                        Center X (m)
+                        <input
+                          className="field-input"
+                          type="number"
+                          step="0.5"
+                          value={c[0]}
+                          onChange={(e) =>
+                            updateEventMarker(idx, {
+                              center_ned_m: [Number(e.target.value), c[1], c[2]]
+                            })
+                          }
+                        />
+                      </label>
+                      <label className="field-label">
+                        Center Y (m)
+                        <input
+                          className="field-input"
+                          type="number"
+                          step="0.5"
+                          value={c[1]}
+                          onChange={(e) =>
+                            updateEventMarker(idx, {
+                              center_ned_m: [c[0], Number(e.target.value), c[2]]
+                            })
+                          }
+                        />
+                      </label>
+                      <label className="field-label">
+                        Depth Z (m)
+                        <input
+                          className="field-input"
+                          type="number"
+                          step="0.2"
+                          min="0"
+                          value={c[2]}
+                          onChange={(e) =>
+                            updateEventMarker(idx, {
+                              center_ned_m: [c[0], c[1], Math.max(0, Number(e.target.value))]
+                            })
+                          }
+                        />
+                      </label>
+                      {mk.trigger_mode === "sphere" ? (
+                        <label className="field-label">
+                          Radius (m)
+                          <input
+                            className="field-input"
+                            type="number"
+                            step="0.2"
+                            min="0.3"
+                            value={mk.radius_m ?? 1.8}
+                            onChange={(e) =>
+                              updateEventMarker(idx, {
+                                radius_m: Math.max(0.3, Number(e.target.value))
+                              })
+                            }
+                          />
+                        </label>
+                      ) : (
+                        <label className="field-label">
+                          Gate Direction
+                          <select
+                            className="field-select"
+                            value={(mk.plane_normal_ned ?? [1, 0, 0]).join(",")}
+                            onChange={(e) => {
+                              const parts = e.target.value.split(",").map(Number) as [
+                                number,
+                                number,
+                                number
+                              ];
+                              updateEventMarker(idx, { plane_normal_ned: parts });
+                            }}
+                          >
+                            <option value="1,0,0">+X (Outbound)</option>
+                            <option value="-1,0,0">-X (Return)</option>
+                            <option value="0,1,0">+Y (Starboard)</option>
+                            <option value="0,-1,0">-Y (Port)</option>
+                          </select>
+                        </label>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* Smart typed controls for built-in action params */}
+                {mk.event_type === "SET_SPEED" && (
+                  <label className="field-label">
+                    Target Speed (m/s)
+                    <input
+                      className="field-input"
+                      type="number"
+                      step="0.1"
+                      min="0.5"
+                      max="3.0"
+                      value={Number(mk.params.speed_mps ?? 1.6)}
+                      onChange={(e) => updateParam("speed_mps", Number(e.target.value))}
+                    />
+                  </label>
+                )}
+                {mk.event_type === "HOLD_DEPTH" && (
+                  <label className="field-label">
+                    Hold Depth (m)
+                    <input
+                      className="field-input"
+                      type="number"
+                      step="0.1"
+                      min="0.2"
+                      max="6.0"
+                      value={Number(mk.params.depth_m ?? 2.0)}
+                      onChange={(e) => updateParam("depth_m", Number(e.target.value))}
+                    />
+                  </label>
+                )}
+                {mk.event_type === "START_LAUNCH_ASCENT" && (
+                  <div className="field-grid-2">
+                    <label className="field-label">
+                      Launch Pitch (°)
+                      <input
+                        className="field-input"
+                        type="number"
+                        step="1"
+                        min="15"
+                        max="60"
+                        value={Number(mk.params.target_pitch_deg ?? 30)}
+                        onChange={(e) => updateParam("target_pitch_deg", Number(e.target.value))}
+                      />
+                    </label>
+                    <label className="field-label">
+                      Ascent Speed (m/s)
+                      <input
+                        className="field-input"
+                        type="number"
+                        step="0.1"
+                        min="1.2"
+                        max="3.0"
+                        value={Number(mk.params.ascent_speed_mps ?? 2.6)}
+                        onChange={(e) => updateParam("ascent_speed_mps", Number(e.target.value))}
+                      />
+                    </label>
+                  </div>
+                )}
+
+                {/* Arbitrary custom Key-Value Parameters passed straight to your external function */}
+                <div style={{ display: "flex", flexDirection: "column", gap: 5, marginTop: 2 }}>
+                  <span style={{ fontSize: 11, color: "var(--muted)" }}>
+                    Parameters passed to function (<code>ctx.params</code>)
+                  </span>
+                  {Object.entries(mk.params).map(([k, v]) => (
+                    <div key={k} className="kv-row">
+                      <code className="kv-key">{k}</code>
+                      <input
+                        className="field-input"
+                        style={{ padding: "4px 7px", fontSize: 11.5 }}
+                        value={String(v)}
+                        onChange={(e) => updateParam(k, parseParamInput(e.target.value))}
+                      />
+                      <button
+                        className="icon-btn-xs"
+                        title={`Remove ${k}`}
+                        onClick={() => removeParam(k)}
+                      >
+                        <CloseIcon size={12} />
+                      </button>
+                    </div>
+                  ))}
+                  <div className="kv-row">
+                    <input
+                      className="field-input"
+                      style={{ padding: "4px 7px", fontSize: 11.5 }}
+                      placeholder="key (e.g. pwm)"
+                      value={newParamKey}
+                      onChange={(e) => setNewParamKey(e.target.value)}
+                    />
+                    <input
+                      className="field-input"
+                      style={{ padding: "4px 7px", fontSize: 11.5 }}
+                      placeholder="value"
+                      value={newParamVal}
+                      onChange={(e) => setNewParamVal(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          const key = newParamKey.trim();
+                          if (!key) return;
+                          updateParam(key, parseParamInput(newParamVal));
+                          setNewParamKey("");
+                          setNewParamVal("");
+                        }
+                      }}
+                    />
+                    <button
+                      className="icon-btn-xs"
+                      title="Add parameter"
+                      onClick={() => {
+                        const key = newParamKey.trim();
+                        if (!key) return;
+                        updateParam(key, parseParamInput(newParamVal));
+                        setNewParamKey("");
+                        setNewParamVal("");
+                      }}
+                    >
+                      <PlusIcon size={12} />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })}
+
+      <button
+        className="btn-soft"
+        style={{ width: "100%", marginTop: 4 }}
+        onClick={() => setCodeModalOpen(true)}
+      >
+        <CodeIcon size={13} /> Export Python / C++ Command Stubs
+      </button>
+    </div>
+  );
 
   const waypointsTree = (
     <div className="wp-tree">
@@ -454,6 +910,23 @@ export function InspectorPanel() {
               {waypointsTree}
             </AccordionCard>
 
+            {/* Custom Markers & Named Commands right in Basic Mode */}
+            <AccordionCard
+              title="Markers & Commands"
+              badge={`${mission.event_markers.length}`}
+              action={
+                <button
+                  className="icon-btn-xs"
+                  title="Add custom command marker"
+                  onClick={addEventMarker}
+                >
+                  <PlusIcon />
+                </button>
+              }
+            >
+              {markersTree}
+            </AccordionCard>
+
             {/* Compact Score Hero (only after simulation runs) */}
             {ev && (
               <div className="score-hero">
@@ -529,86 +1002,21 @@ export function InspectorPanel() {
               {waypointsTree}
             </AccordionCard>
 
-            {/* 2. Event Markers */}
+            {/* 2. Custom Markers & Named Commands */}
             <AccordionCard
-              title="Event Markers"
+              title="Markers & Commands"
               badge={`${mission.event_markers.length}`}
               action={
-                <button className="icon-btn-xs" title="Add marker" onClick={addEventMarker}>
+                <button
+                  className="icon-btn-xs"
+                  title="Add custom command marker"
+                  onClick={addEventMarker}
+                >
                   <PlusIcon />
                 </button>
               }
             >
-              {mission.event_markers.length === 0 && (
-                <div style={{ fontSize: 12, color: "var(--muted)" }}>No markers yet.</div>
-              )}
-              {mission.event_markers.map((mk, idx) => (
-                <div key={idx} className="event-card">
-                  <div className="event-top">
-                    <input
-                      className="field-input"
-                      type="text"
-                      aria-label={`Marker ${idx} name`}
-                      value={mk.name}
-                      onChange={(e) => updateEventMarker(idx, { name: e.target.value })}
-                    />
-                    <button
-                      className="icon-btn-xs"
-                      title="Remove marker"
-                      onClick={() => deleteEventMarker(idx)}
-                    >
-                      <TrashIcon />
-                    </button>
-                  </div>
-                  <div className="field-grid-2">
-                    <select
-                      className="field-select"
-                      aria-label={`Marker ${idx} type`}
-                      value={mk.event_type}
-                      onChange={(e) =>
-                        updateEventMarker(idx, {
-                          event_type: e.target.value as typeof mk.event_type
-                        })
-                      }
-                    >
-                      {(
-                        [
-                          "SET_SPEED",
-                          "HOLD_DEPTH",
-                          "START_LAUNCH_ASCENT",
-                          "OPEN_HATCH",
-                          "RELEASE_ROCKET",
-                          "LOG_TAG",
-                          "MISSION_STOP"
-                        ] as const
-                      ).map((et) => (
-                        <option key={et} value={et}>
-                          {et}
-                        </option>
-                      ))}
-                    </select>
-                    {mk.trigger_mode === "arc_length" ? (
-                      <input
-                        className="field-input"
-                        type="number"
-                        step="0.5"
-                        min="0"
-                        placeholder="Arc s (m)"
-                        value={mk.arc_length_m ?? 0}
-                        onChange={(e) =>
-                          updateEventMarker(idx, {
-                            arc_length_m: Math.max(0, Number(e.target.value))
-                          })
-                        }
-                      />
-                    ) : (
-                      <span style={{ fontSize: 11, color: "var(--muted)", alignSelf: "center" }}>
-                        {mk.trigger_mode}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              ))}
+              {markersTree}
             </AccordionCard>
 
             {/* 3. Physics, Sensors & Environment */}
@@ -1076,6 +1484,12 @@ export function InspectorPanel() {
                 label="AUV Preview at Nodes"
                 checked={showGhostAuvs}
                 onChange={() => toggleLayer("showGhostAuvs")}
+              />
+              <ToggleSwitch
+                label="3D Event Markers"
+                dotColor="#ec4899"
+                checked={showMarkers}
+                onChange={() => toggleLayer("showMarkers")}
               />
               <ToggleSwitch
                 label="3D Tangent Handles"

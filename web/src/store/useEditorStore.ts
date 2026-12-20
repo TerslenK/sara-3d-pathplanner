@@ -47,6 +47,7 @@ interface EditorState {
   inspectorOpen: boolean;
   chartsOpen: boolean;
   analyticsOpen: boolean;
+  codeModalOpen: boolean;
   lockedWaypoints: Record<number, boolean>;
 
   presets: PresetsResponse | null;
@@ -60,6 +61,7 @@ interface EditorState {
   splineEval: SplineEvaluateResponse | null;
 
   selectedWpIndex: number | null;
+  selectedMarkerIndex: number | null;
   gizmoTarget: GizmoTarget;
   gizmoMode: GizmoMode;
   cameraPreset: CameraPreset;
@@ -100,6 +102,7 @@ interface EditorState {
   showOverlays: boolean;
   showHandles: boolean;
   showGhostAuvs: boolean;
+  showMarkers: boolean;
 
   // Actions
   bootstrap: () => Promise<void>;
@@ -123,11 +126,13 @@ interface EditorState {
   saveVehicleDesign: () => Promise<void>;
 
   setSelectedWp: (idx: number | null, target?: GizmoTarget) => void;
+  setSelectedMarker: (idx: number | null) => void;
   setGizmoMode: (mode: GizmoMode) => void;
   setUiMode: (mode: UiMode) => void;
   setInspectorOpen: (open: boolean) => void;
   setChartsOpen: (open: boolean) => void;
   setAnalyticsOpen: (open: boolean) => void;
+  setCodeModalOpen: (open: boolean) => void;
   toggleWaypointLock: (idx: number) => void;
   setCameraPreset: (preset: CameraPreset) => void;
   setSimParam: <
@@ -156,6 +161,7 @@ interface EditorState {
       | "showOverlays"
       | "showHandles"
       | "showGhostAuvs"
+      | "showMarkers"
   ) => void;
 
   runSimulation: () => Promise<void>;
@@ -180,6 +186,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   inspectorOpen: true,
   chartsOpen: false,
   analyticsOpen: false,
+  codeModalOpen: false,
   lockedWaypoints: { 0: true },
 
   presets: null,
@@ -193,6 +200,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   splineEval: null,
 
   selectedWpIndex: 1,
+  selectedMarkerIndex: null,
   gizmoTarget: "anchor",
   gizmoMode: "translate",
   cameraPreset: "orbit",
@@ -229,6 +237,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   showOverlays: true,
   showHandles: true,
   showGhostAuvs: true,
+  showMarkers: true,
 
   bootstrap: async () => {
     set({ loading: true, error: null });
@@ -282,6 +291,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         missionFuture: [],
         rules,
         selectedWpIndex: 1,
+        selectedMarkerIndex: null,
         gizmoTarget: "anchor",
         lockedWaypoints: { 0: true },
         simResult: null,
@@ -400,31 +410,49 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   addEventMarker: () => {
     const m = get().mission;
+    const sp = get().splineEval;
     if (!m) return;
+    const n = m.event_markers.length + 1;
+    const defaultS = sp ? Number((sp.total_length_m * 0.45).toFixed(1)) : 15.0;
     const mk: EventMarker = {
-      name: `marker_${m.event_markers.length + 1}`,
-      event_type: "LOG_TAG",
+      name: `custom_marker_${n}`,
+      event_type: "CUSTOM",
+      command_name: `custom_action_${n}`,
+      color: "#ec4899",
       trigger_mode: "arc_length",
-      arc_length_m: 15.0,
+      arc_length_m: defaultS,
       center_ned_m: null,
       radius_m: null,
       plane_normal_ned: null,
       params: {}
     };
+    const nextMarkers = [...m.event_markers, mk];
     set((s) => ({
       missionPast: pushHistory(s.missionPast, s.mission),
       missionFuture: [],
-      mission: { ...m, event_markers: [...m.event_markers, mk] }
+      mission: { ...m, event_markers: nextMarkers },
+      selectedMarkerIndex: nextMarkers.length - 1,
+      selectedWpIndex: null,
+      showMarkers: true
     }));
   },
 
   deleteEventMarker: (index: number) => {
     const m = get().mission;
     if (!m) return;
+    const nextMarkers = m.event_markers.filter((_, i) => i !== index);
     set((s) => ({
       missionPast: pushHistory(s.missionPast, s.mission),
       missionFuture: [],
-      mission: { ...m, event_markers: m.event_markers.filter((_, i) => i !== index) }
+      mission: { ...m, event_markers: nextMarkers },
+      selectedMarkerIndex:
+        s.selectedMarkerIndex === null
+          ? null
+          : s.selectedMarkerIndex === index
+            ? null
+            : s.selectedMarkerIndex > index
+              ? s.selectedMarkerIndex - 1
+              : s.selectedMarkerIndex
     }));
   },
 
@@ -540,8 +568,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   setSelectedWp: (idx, target = "anchor") =>
     set((s) => ({
       selectedWpIndex: idx,
+      selectedMarkerIndex: idx !== null ? null : s.selectedMarkerIndex,
       gizmoTarget: target,
       gizmoMode: target === "anchor" ? s.gizmoMode : "translate"
+    })),
+  setSelectedMarker: (idx) =>
+    set((s) => ({
+      selectedMarkerIndex: idx,
+      selectedWpIndex: idx !== null ? null : s.selectedWpIndex
     })),
   setGizmoMode: (gizmoMode) =>
     set({
@@ -556,6 +590,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   setInspectorOpen: (inspectorOpen) => set({ inspectorOpen }),
   setChartsOpen: (chartsOpen) => set({ chartsOpen }),
   setAnalyticsOpen: (analyticsOpen) => set({ analyticsOpen }),
+  setCodeModalOpen: (codeModalOpen) => set({ codeModalOpen }),
   toggleWaypointLock: (idx) =>
     set((s) => ({
       lockedWaypoints: { ...s.lockedWaypoints, [idx]: !s.lockedWaypoints[idx] }

@@ -26,6 +26,7 @@ from sara_sim.core.types import (
     SensorFrame,
     VehicleState,
 )
+from sara_sim.gnc.commands import NamedCommandRegistry
 from sara_sim.gnc.controllers import ControllerGains
 from sara_sim.gnc.estimator import ErrorStateEKF
 from sara_sim.gnc.guidance import ILOS3DGains
@@ -112,6 +113,7 @@ class SimulationRunner:
         sensor_suite_config: SensorSuiteConfig | None = None,
         sensor_suite: SensorSuite | Any | None = None,
         estimator: ErrorStateEKF | Any | None = None,
+        command_registry: NamedCommandRegistry | None = None,
         seed: int = 0,
     ) -> None:
         self.vehicle = vehicle
@@ -163,6 +165,7 @@ class SimulationRunner:
             guidance_gains=guidance_gains,
             water_density_kg_m3=env_cfg.water_density_kg_m3,
             corridor_length_m=rules.common_start.corridor_length_m,
+            command_registry=command_registry,
         )
 
     def run(

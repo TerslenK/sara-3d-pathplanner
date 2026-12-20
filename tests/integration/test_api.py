@@ -185,3 +185,55 @@ def test_api_vehicle_overrides_jonswap_and_e2_e5_analytics() -> None:
     assert e5["n_runs"] == 3
     assert e5["pass_rate"] >= 0.99
     assert len(e5["oat_sensitivity"]) == 1
+
+
+def test_api_custom_markers_codegen_and_simulate() -> None:
+    client = TestClient(app)
+    z1a = client.get("/api/missions/z1a_depth_maneuver").json()
+    z1a["event_markers"].append(
+        {
+            "name": "sonar_ping_marker",
+            "event_type": "CUSTOM",
+            "command_name": "fire_sonar_ping",
+            "color": "#ec4899",
+            "trigger_mode": "arc_length",
+            "arc_length_m": 12.0,
+            "params": {"freq_khz": 200, "gain": 1.5},
+        }
+    )
+
+    py_resp = client.post(
+        "/api/missions/codegen",
+        json={"mission": z1a, "language": "python"},
+    )
+    assert py_resp.status_code == 200
+    py_data = py_resp.json()
+    assert py_data["language"] == "python"
+    assert py_data["filename"].endswith("_commands.py")
+    assert '@named_commands.command("fire_sonar_ping")' in py_data["code"]
+    compile(py_data["code"], py_data["filename"], "exec")
+
+    cpp_resp = client.post(
+        "/api/missions/codegen",
+        json={"mission": z1a, "language": "cpp"},
+    )
+    assert cpp_resp.status_code == 200
+    cpp_data = cpp_resp.json()
+    assert cpp_data["language"] == "cpp"
+    assert cpp_data["filename"].endswith("_commands.hpp")
+    assert 'cmds["fire_sonar_ping"]' in cpp_data["code"]
+
+    sim_resp = client.post(
+        "/api/simulate",
+        json={
+            "mission": z1a,
+            "vehicle_id": "default_sara",
+            "perfect_state": True,
+            "frame_stride": 5,
+        },
+    )
+    assert sim_resp.status_code == 200
+    sim = sim_resp.json()
+    assert any(ev["code"] == "EVENT_CUSTOM" for ev in sim["events"])
+    assert any("fire_sonar_ping" in ev["detail"] for ev in sim["events"])
+    assert sim["evaluation"]["passed"] is True

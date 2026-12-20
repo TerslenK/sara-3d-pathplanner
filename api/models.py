@@ -54,6 +54,18 @@ class MirrorMissionRequest(BaseModel):
     target_direction: Literal["port", "starboard"]
 
 
+class CodegenRequest(BaseModel):
+    mission: MissionConfig
+    language: Literal["python", "cpp"] = "python"
+
+
+class CodegenResponse(BaseModel):
+    language: Literal["python", "cpp"]
+    filename: str
+    command_count: int
+    code: str
+
+
 class VehicleOverridesDTO(BaseModel):
     dry_mass_kg: float | None = Field(default=None, gt=1.0, le=25.0)
     trim_mass_offset_kg: float | None = Field(default=None, ge=-5.0, le=5.0)

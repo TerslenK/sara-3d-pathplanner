@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { AnalyticsModal } from "./components/AnalyticsModal";
+import { CodeExportModal } from "./components/CodeExportModal";
 import {
   AnalyticsIcon,
   DownloadIcon,
@@ -344,6 +345,9 @@ export function App() {
 
       {/* On-demand E2 & E5 Analytics modal */}
       <AnalyticsModal />
+
+      {/* On-demand Python / C++ Named Command Code Export modal */}
+      <CodeExportModal />
     </div>
   );
 }

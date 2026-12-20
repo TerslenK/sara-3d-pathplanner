@@ -1,6 +1,14 @@
 """Decoupled GNC stack: 3D ILOS guidance, cascaded PIDs, X/+ allocation, and safety FSM."""
 
 from sara_sim.gnc.allocation import AllocationResult, ControlAllocator
+from sara_sim.gnc.commands import (
+    CommandContext,
+    CommandResult,
+    NamedCommandRegistry,
+    generate_command_stubs,
+    load_command_module,
+    named_commands,
+)
 from sara_sim.gnc.controllers import (
     CascadedAUVController,
     ControllerGains,
@@ -16,6 +24,8 @@ __all__ = [
     "AllocationResult",
     "AutonomousFSM",
     "CascadedAUVController",
+    "CommandContext",
+    "CommandResult",
     "ControlAllocator",
     "ControlOutput",
     "ControllerGains",
@@ -27,7 +37,11 @@ __all__ = [
     "GuidanceRef",
     "ILOS3DGains",
     "ILOS3DGuidance",
+    "NamedCommandRegistry",
     "PIDController",
     "SanityGateConfig",
     "SensorSanityGate",
+    "generate_command_stubs",
+    "load_command_module",
+    "named_commands",
 ]

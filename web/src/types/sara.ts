@@ -20,6 +20,7 @@ export interface Waypoint3D {
 export interface EventMarker {
   name: string;
   event_type:
+    | "CUSTOM"
     | "SET_SPEED"
     | "HOLD_DEPTH"
     | "START_LAUNCH_ASCENT"
@@ -27,6 +28,8 @@ export interface EventMarker {
     | "RELEASE_ROCKET"
     | "LOG_TAG"
     | "MISSION_STOP";
+  command_name?: string | null;
+  color?: string | null;
   trigger_mode: "arc_length" | "sphere" | "plane";
   arc_length_m: number | null;
   center_ned_m: [number, number, number] | null;
@@ -411,4 +414,11 @@ export interface E5AnalyticsResponse {
   max_possible_score: number;
   oat_sensitivity: E5TornadoItem[];
   records: E5RunRecord[];
+}
+
+export interface CodegenResponse {
+  language: "python" | "cpp";
+  filename: string;
+  command_count: number;
+  code: string;
 }

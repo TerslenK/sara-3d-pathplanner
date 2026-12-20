@@ -17,6 +17,8 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, W
 from fastapi.middleware.cors import CORSMiddleware
 
 from api.models import (
+    CodegenRequest,
+    CodegenResponse,
     E2AnalyticsRequest,
     E5AnalyticsRequest,
     ImportedLogResponse,
@@ -46,6 +48,7 @@ from sara_sim.config import (
 )
 from sara_sim.core.frames import GRAVITY_MPS2, euler_rad_to_quat
 from sara_sim.core.types import ActuatorCmd, FSMState, VehicleState, VehicleState3DOF
+from sara_sim.gnc.commands import generate_command_stubs
 from sara_sim.physics import EnvironmentModel, Plant3DOF
 from sara_sim.planning import CubicSpline3D, mirror_mission_turn_direction
 from sara_sim.simulation import SimulationRunner, evaluate_mission
@@ -265,6 +268,18 @@ def get_mission(mission_id: str) -> dict[str, Any]:
 def mirror_mission(req: MirrorMissionRequest) -> dict[str, Any]:
     mirrored = mirror_mission_turn_direction(req.mission, req.target_direction)
     return mirrored.model_dump()
+
+
+@app.post("/api/missions/codegen", response_model=CodegenResponse)
+def generate_mission_code(req: CodegenRequest) -> CodegenResponse:
+    """Export PathPlanner-style external Python/C++ command handler stubs for mission markers."""
+    filename, count, code = generate_command_stubs(req.mission, language=req.language)
+    return CodegenResponse(
+        language=req.language,
+        filename=filename,
+        command_count=count,
+        code=code,
+    )
 
 
 @app.post("/api/missions/{mission_id}")
