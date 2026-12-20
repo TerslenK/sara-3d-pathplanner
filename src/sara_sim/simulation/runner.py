@@ -283,7 +283,7 @@ class SimulationRunner:
                 rules=self.rules,
                 net_buoyancy_n=f_net,
             )
-            if self.mission.mission_type in {"T1", "T2"}
+            if self.mission.mission_type in {"T1", "T2", "Z1-A", "Z1-B", "Z1", "Z2"}
             else None
         )
 

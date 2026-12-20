@@ -1,12 +1,16 @@
 import { useEffect, useRef } from "react";
+import { AnalyticsModal } from "./components/AnalyticsModal";
 import {
+  AnalyticsIcon,
   DownloadIcon,
   MoveIcon,
   PanelIcon,
   PlayIcon,
+  RedoIcon,
   RotateIcon,
   SaveIcon,
   SlidersIcon,
+  UndoIcon,
   UploadIcon
 } from "./components/Icons";
 import { InspectorPanel } from "./components/InspectorPanel";
@@ -17,7 +21,11 @@ import type { CameraPreset, MissionConfig } from "./types/sara";
 
 function friendlyMissionLabel(id: string): string {
   if (id === "t1_basic_nav") return "T1 · Basic Navigation";
-  if (id === "t2_basic_launch") return "T2 · Rocket Launch";
+  if (id === "t2_basic_launch") return "T2 · Basic Rocket Launch";
+  if (id === "z1a_depth_maneuver") return "Z1-A · 4m Depth Maneuver";
+  if (id === "z1b_figure8") return "Z1-B · Buoy Figure-8";
+  if (id === "z1_chained_nav") return "Z1 · Chained Depth + Fig-8";
+  if (id === "z2_advanced_launch") return "Z2 · Advanced 45° Launch";
   return id;
 }
 
@@ -32,6 +40,9 @@ export function App() {
   const uiMode = useEditorStore((s) => s.uiMode);
   const gizmoMode = useEditorStore((s) => s.gizmoMode);
   const inspectorOpen = useEditorStore((s) => s.inspectorOpen);
+  const analyticsOpen = useEditorStore((s) => s.analyticsOpen);
+  const canUndo = useEditorStore((s) => s.missionPast.length > 0);
+  const canRedo = useEditorStore((s) => s.missionFuture.length > 0);
   const playing = useEditorStore((s) => s.playing);
   const playbackSpeed = useEditorStore((s) => s.playbackSpeed);
   const simResult = useEditorStore((s) => s.simResult);
@@ -39,10 +50,13 @@ export function App() {
   const loadMissionPreset = useEditorStore((s) => s.loadMissionPreset);
   const setMission = useEditorStore((s) => s.setMission);
   const saveCurrentMission = useEditorStore((s) => s.saveCurrentMission);
+  const undo = useEditorStore((s) => s.undo);
+  const redo = useEditorStore((s) => s.redo);
   const setCameraPreset = useEditorStore((s) => s.setCameraPreset);
   const setUiMode = useEditorStore((s) => s.setUiMode);
   const setGizmoMode = useEditorStore((s) => s.setGizmoMode);
   const setInspectorOpen = useEditorStore((s) => s.setInspectorOpen);
+  const setAnalyticsOpen = useEditorStore((s) => s.setAnalyticsOpen);
   const runSimulation = useEditorStore((s) => s.runSimulation);
   const setFrameIndex = useEditorStore((s) => s.setFrameIndex);
   const setPlaying = useEditorStore((s) => s.setPlaying);
@@ -53,13 +67,23 @@ export function App() {
     void bootstrap();
   }, [bootstrap]);
 
-  // Keyboard shortcuts: T / G = Move node, R = Rotate AUV at node
+  // Keyboard shortcuts: Ctrl+Z / Ctrl+Y = Undo/Redo, T/G = Move, R = Rotate AUV at node
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
       const key = e.key.toLowerCase();
+      if (e.ctrlKey || e.metaKey) {
+        if (key === "z" && !e.shiftKey) {
+          e.preventDefault();
+          undo();
+        } else if (key === "y" || (key === "z" && e.shiftKey)) {
+          e.preventDefault();
+          redo();
+        }
+        return;
+      }
+      if (e.altKey) return;
       if (key === "t" || key === "g") {
         setGizmoMode("translate");
       } else if (key === "r") {
@@ -68,7 +92,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [setGizmoMode]);
+  }, [setGizmoMode, undo, redo]);
 
   // Wall-clock accurate playback loop driven by actual telemetry frame.time_s (1x == real time)
   useEffect(() => {
@@ -176,6 +200,25 @@ export function App() {
 
           <span className="divider-v" />
 
+          <button
+            className="icon-btn"
+            title="Undo edit (Ctrl+Z)"
+            disabled={!canUndo}
+            onClick={undo}
+          >
+            <UndoIcon />
+          </button>
+          <button
+            className="icon-btn"
+            title="Redo edit (Ctrl+Y)"
+            disabled={!canRedo}
+            onClick={redo}
+          >
+            <RedoIcon />
+          </button>
+
+          <span className="divider-v" />
+
           <input
             ref={fileInputRef}
             type="file"
@@ -272,6 +315,15 @@ export function App() {
             ))}
           </div>
           <span className="divider-v" />
+          {uiMode === "advanced" && (
+            <button
+              className={analyticsOpen ? "icon-btn active" : "icon-btn"}
+              title="TEKNOFEST E2 (3-DOF) & E5 Sensitivity Analytics"
+              onClick={() => setAnalyticsOpen(!analyticsOpen)}
+            >
+              <AnalyticsIcon />
+            </button>
+          )}
           <button
             className={inspectorOpen ? "icon-btn active" : "icon-btn"}
             title={inspectorOpen ? "Hide panel" : "Show panel"}
@@ -289,6 +341,9 @@ export function App() {
 
       {/* Bottom floating playback pill + on-demand telemetry chart drawer */}
       <TelemetryCharts />
+
+      {/* On-demand E2 & E5 Analytics modal */}
+      <AnalyticsModal />
     </div>
   );
 }

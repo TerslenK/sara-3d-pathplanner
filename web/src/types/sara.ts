@@ -4,6 +4,7 @@ export type FinLayout = "X" | "+";
 export type TurnDirection = "port" | "starboard";
 export type CameraPreset = "orbit" | "top" | "side" | "front";
 export type GizmoTarget = "anchor" | "handleIn" | "handleOut";
+export type WaveModel = "airy" | "jonswap";
 
 export interface Waypoint3D {
   x_m: number;
@@ -51,14 +52,19 @@ export interface EnvironmentConfig {
   enable_current?: boolean;
   constant_current_ned_mps?: [number, number, number];
   enable_waves?: boolean;
+  wave_model?: WaveModel;
   wave_amplitude_m?: number;
   wave_period_s?: number;
+  significant_wave_height_m?: number;
+  peak_period_s?: number;
+  jonswap_gamma?: number;
+  wind_ned_mps?: [number, number, number];
 }
 
 export interface MissionConfig {
   schema_version: string;
   mission_id: string;
-  mission_type: "T1" | "T2" | "Z1-A" | "Z1-B" | "Z2" | "CUSTOM";
+  mission_type: "T1" | "T2" | "Z1-A" | "Z1-B" | "Z1" | "Z2" | "CUSTOM";
   description: string;
   arena_preset: string;
   vehicle_config: string;
@@ -92,6 +98,29 @@ export interface CompetitionRulesConfig {
     corridor_length_m: number;
     target_depth_m: number;
   };
+  z1a?: {
+    target_dive_depth_m: number;
+    target_return_depth_m: number;
+    finish_zone_x_m: number;
+  };
+  z1b?: {
+    entry_x_m: number;
+    buoy1_xy_m: [number, number];
+    buoy2_xy_m: [number, number];
+    forward_boundary_x_m: number;
+    target_depth_m: number;
+    finish_zone_x_m: number;
+  };
+  z2?: {
+    dive_start_x_m: number;
+    target_dive_depth_m: number;
+    hard_max_depth_m: number;
+    target_pitch_deg: number;
+    target_square_center_xy_m: [number, number];
+    target_square_full_side_m: number;
+    target_square_partial1_side_m: number;
+    target_square_partial2_side_m: number;
+  };
 }
 
 export interface VehicleConfig {
@@ -101,10 +130,31 @@ export interface VehicleConfig {
     length_m: number;
     max_diameter_m: number;
     enclosing_diameter_m: number;
+    displaced_volume_m3: number;
+  };
+  mass_properties: {
+    dry_mass_kg: number;
+    trim_mass_offset_kg: number;
+    r_cg_b_m: [number, number, number];
+    r_cb_b_m: [number, number, number];
+  };
+  hydrodynamics: {
+    drag_scale: number;
+    added_mass_scale: number;
+  };
+  propulsion: {
+    max_rpm: number;
+    max_shaft_power_w: number;
   };
   fins: {
     layout: FinLayout;
     max_deflection_deg: number;
+    effectiveness_scale: number;
+  };
+  payload: {
+    rocket_mass_kg: number;
+    rocket_exit_speed_mps: number;
+    rocket_tube_friction_n: number;
   };
   limits: {
     u_min_mps: number;
@@ -116,6 +166,22 @@ export interface VehicleConfig {
     min_depth_m: number;
     max_depth_m: number;
   };
+}
+
+export interface VehicleOverrides {
+  dry_mass_kg?: number;
+  trim_mass_offset_kg?: number;
+  cg_x_m?: number;
+  cb_z_m?: number;
+  length_m?: number;
+  max_diameter_m?: number;
+  displaced_volume_m3?: number;
+  drag_scale?: number;
+  fin_effectiveness_scale?: number;
+  max_rpm?: number;
+  max_shaft_power_w?: number;
+  rocket_mass_kg?: number;
+  rocket_exit_speed_mps?: number;
 }
 
 export interface PresetsResponse {
@@ -208,6 +274,9 @@ export interface TelemetryFrame {
   rocket_pos_x_m: number | null;
   rocket_pos_y_m: number | null;
   rocket_pos_z_m: number | null;
+  rocket_roll_deg?: number | null;
+  rocket_pitch_deg?: number | null;
+  rocket_yaw_deg?: number | null;
 }
 
 export interface CriterionScore {
@@ -259,4 +328,87 @@ export interface ImportedLogResponse {
   mapped_fields: string[];
   frame_count: number;
   frames: TelemetryFrame[];
+}
+
+export interface E2TrimPoint {
+  speed_mps: number;
+  converged: boolean;
+  residual_norm: number;
+  prop_rpm: number;
+  elevator_deg: number;
+  pitch_deg: number;
+  thrust_n: number;
+}
+
+export interface E2Eigenvalue {
+  real: number;
+  imag: number;
+  damping_ratio: number;
+  omega_n_rad_s: number;
+}
+
+export interface E2AnalyticsResponse {
+  vehicle_id: string;
+  fin_layout: FinLayout;
+  water_density_kg_m3: number;
+  all_open_loop_stable: boolean;
+  step_peak_pitch_deg: number;
+  t2_3dof_max_depth_m: number;
+  t2_3dof_breach_pitch_deg: number;
+  t2_3dof_ascent_time_s: number;
+  trim_points: E2TrimPoint[];
+  eigenvalues_by_speed: Record<string, E2Eigenvalue[]>;
+  step_series: {
+    time_s: number[];
+    pitch_deg: number[];
+    depth_m: number[];
+  };
+  t2_ascent_series: {
+    x_m: number[];
+    z_m: number[];
+    pitch_deg: number[];
+  };
+}
+
+export interface E5TornadoItem {
+  parameter: string;
+  low_val: number;
+  high_val: number;
+  baseline_score: number;
+  low_score: number;
+  high_score: number;
+  delta_low: number;
+  delta_high: number;
+  score_swing: number;
+  depth_mae_low_m: number | null;
+  depth_mae_high_m: number | null;
+}
+
+export interface E5RunRecord {
+  case_id: string;
+  sweep_mode: string;
+  varied_param: string;
+  passed: boolean;
+  valid: boolean;
+  aborted: boolean;
+  abort_fault: string;
+  total_score: number;
+  scored_duration_s: number;
+  depth_mae_m: number | null;
+  cross_track_rmse_m: number | null;
+  max_roll_deg: number;
+  rocket_mr_x_m: number;
+}
+
+export interface E5AnalyticsResponse {
+  sweep_id: string;
+  mode: string;
+  n_runs: number;
+  pass_rate: number;
+  mean_score: number;
+  min_score: number;
+  max_score: number;
+  max_possible_score: number;
+  oat_sensitivity: E5TornadoItem[];
+  records: E5RunRecord[];
 }

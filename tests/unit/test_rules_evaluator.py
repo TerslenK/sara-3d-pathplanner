@@ -6,7 +6,13 @@ from pathlib import Path
 
 from sara_sim.config import load_competition_rules
 from sara_sim.core.types import FaultCode, FSMState
-from sara_sim.simulation.rules_evaluator import evaluate_t1, evaluate_t2
+from sara_sim.simulation.rules_evaluator import (
+    evaluate_t1,
+    evaluate_t2,
+    evaluate_z1a,
+    evaluate_z1b,
+    evaluate_z2,
+)
 from sara_sim.telemetry.logger import TelemetryRow
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -16,6 +22,7 @@ def _make_row(
     t: float,
     x: float,
     z: float,
+    y: float = 0.0,
     yaw_deg: float = 0.0,
     pitch_deg: float = 0.0,
     fsm: FSMState = FSMState.PATH_FOLLOW,
@@ -32,7 +39,7 @@ def _make_row(
         fsm_state=fsm.value,
         active_fault=fault.value,
         true_x_m=x,
-        true_y_m=0.0,
+        true_y_m=y,
         true_z_m=z,
         true_roll_deg=0.0,
         true_pitch_deg=pitch_deg,
@@ -212,3 +219,96 @@ def test_t2_strict_vs_continuous_t22_gap_and_t25_fast_ascent() -> None:
     assert c_cont["T2.7"] == 50
     assert c_cont["T2.8"] == 25
     assert c_cont["T2.9"] == 25
+
+
+def test_z1a_table_cap_and_strict_literal_dive_band() -> None:
+    rules_cont = load_competition_rules(
+        REPO_ROOT / "configs/competition_rules/teknofest_2027_sea.json"
+    )
+    rules_strict = rules_cont.model_copy(update={"strict_literal_table": True})
+
+    # z_max = 4.05 m (|e| = 0.05 m: in continuous [0, 0.75], outside literal [0.25, 0.75])
+    rows = [
+        _make_row(0.0, 0.0, 0.1, fsm=FSMState.DIVE_CORRIDOR),
+        _make_row(5.0, 10.0, 2.0, fsm=FSMState.PATH_FOLLOW),
+        _make_row(12.0, 20.0, 4.05, fsm=FSMState.PATH_FOLLOW),
+        _make_row(18.0, 30.0, 2.0, fsm=FSMState.PATH_FOLLOW),
+        _make_row(21.0, 32.0, 0.2, fsm=FSMState.COMPLETE),
+    ]
+    ev_cont = evaluate_z1a(rows, rules_cont, net_buoyancy_n=+3.0)
+    ev_strict = evaluate_z1a(rows, rules_strict, net_buoyancy_n=-2.0)
+
+    c_cont = {c.code: c.points for c in ev_cont.criteria}
+    c_strict = {c.code: c.points for c in ev_strict.criteria}
+
+    assert c_cont["Z1-A.2"] == 30
+    assert c_strict["Z1-A.2"] == 0
+    # Table 6.5 raw row sum 115 is capped cleanly to official 100 pts max
+    assert ev_cont.total_score == 100
+    assert ev_cont.passed is True
+    # Negative buoyancy deducts 5 pts from ZS1-A.4 (25 -> 20)
+    assert c_strict["ZS1-A.4"] == 20
+
+
+def test_z1b_single_oval_around_both_buoys_cannot_score_full_figure8() -> None:
+    rules = load_competition_rules(REPO_ROOT / "configs/competition_rules/teknofest_2027_sea.json")
+    # Giant single oval around (40, 0) & (50, 0) without interior crossing between buoys
+    oval_pts = [
+        (0.0, 0.0, 0.0, 0.1, 0.0, FSMState.DIVE_CORRIDOR),
+        (5.0, 10.0, 0.0, 2.0, 0.0, FSMState.PATH_FOLLOW),
+        (15.0, 30.0, 0.0, 2.0, 0.0, FSMState.PATH_FOLLOW),
+        (20.0, 40.0, -5.0, 2.0, 0.0, FSMState.PATH_FOLLOW),
+        (25.0, 50.0, -5.0, 2.0, 0.0, FSMState.PATH_FOLLOW),
+        (30.0, 55.0, 0.0, 2.0, 90.0, FSMState.PATH_FOLLOW),
+        (35.0, 50.0, 5.0, 2.0, 180.0, FSMState.PATH_FOLLOW),
+        (40.0, 40.0, 5.0, 2.0, 180.0, FSMState.PATH_FOLLOW),
+        (45.0, 30.0, 0.0, 2.0, 180.0, FSMState.PATH_FOLLOW),
+        (50.0, 20.0, 0.0, 0.2, 180.0, FSMState.COMPLETE),
+    ]
+    rows = [_make_row(t, x, z, y=y, yaw_deg=yaw, fsm=fsm) for t, x, y, z, yaw, fsm in oval_pts]
+    ev = evaluate_z1b(rows, rules)
+    c = {k.code: k.points for k in ev.criteria}
+    # No interior crossing at x=45, |y|<=4 and same-direction half-loops -> cannot get full 30 or 10
+    assert c["Z1-B.2"] < 30
+    assert c["Z1-B.3"] == 0
+
+
+def test_z2_hard_max_depth_6m_disqualifies_dive_and_target_square_bands() -> None:
+    rules = load_competition_rules(REPO_ROOT / "configs/competition_rules/teknofest_2027_sea.json")
+
+    def _run_z2_case(z_max: float, breach_x: float, breach_y: float) -> dict[str, int]:
+        rows = [
+            _make_row(0.0, 0.0, 0.1, fsm=FSMState.DIVE_CORRIDOR),
+            _make_row(5.0, 10.0, 2.0, fsm=FSMState.PATH_FOLLOW),
+            _make_row(14.0, 28.0, 2.0, fsm=FSMState.PATH_FOLLOW),
+            _make_row(18.0, 38.0, z_max, ref_z=5.0, fsm=FSMState.LAUNCH_ASCENT),
+            _make_row(21.0, breach_x, 0.2, y=breach_y, pitch_deg=45.0, fsm=FSMState.SURFACE_DWELL),
+            _make_row(
+                21.5,
+                breach_x + 0.4,
+                0.15,
+                y=breach_y,
+                pitch_deg=44.0,
+                hatch=1.0,
+                attached=0,
+                impacted=1,
+                mr_x=12.5,
+                rx=breach_x + 12.9,
+                fsm=FSMState.COMPLETE,
+            ),
+        ]
+        ev = evaluate_z2(rows, rules)
+        return {k.code: k.points for k in ev.criteria}
+
+    # Exact 5 m dive & inside 4x4 m box around (46, 0)
+    c_ok = _run_z2_case(z_max=5.1, breach_x=47.5, breach_y=1.5)
+    assert c_ok["Z2.3"] == 40
+    assert c_ok["Z2.5"] == 40
+
+    # Hard max depth violation (> 6.0 m) zeroes Z2.3; 6x6 m box scores 30; outside 8x8 m scores 0
+    c_deep = _run_z2_case(z_max=6.15, breach_x=48.8, breach_y=0.0)
+    assert c_deep["Z2.3"] == 0
+    assert c_deep["Z2.5"] == 30
+
+    c_miss = _run_z2_case(z_max=5.0, breach_x=52.0, breach_y=0.0)
+    assert c_miss["Z2.5"] == 0

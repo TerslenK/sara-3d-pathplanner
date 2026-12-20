@@ -24,6 +24,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from sara_sim.config.schemas import FinConfig, VehicleConfig
+from sara_sim.core.frames import cross3
 from sara_sim.core.types import ActuatorCmd, ActuatorState
 
 
@@ -247,6 +248,15 @@ class ActuatorModel:
             )
             torque_mag = -eff_sub * rho_kg_m3 * (n_rps * n_rps) * (dp**5) * kq
 
+        # ESC/motor mechanical shaft-power ceiling: P_shaft = |Q * 2*pi*n| <= max_shaft_power_w
+        omega_prop = abs(2.0 * math.pi * n_rps)
+        raw_power_w = abs(torque_mag) * omega_prop
+        if raw_power_w > self.prop_cfg.max_shaft_power_w > 0.0:
+            power_scale = self.prop_cfg.max_shaft_power_w / raw_power_w
+            torque_mag *= power_scale
+            # Actuator-disk momentum scaling: T ~ P^(2/3)
+            thrust_n *= power_scale ** (2.0 / 3.0)
+
         use_roll = (
             self.prop_cfg.enable_roll_reaction_torque
             if include_roll_torque is None
@@ -300,7 +310,7 @@ class ActuatorModel:
             if sub_i <= 1e-9:
                 continue
 
-            v_fin = v_r + np.cross(omega, fg.position_b_m)
+            v_fin = v_r + cross3(omega, fg.position_b_m)
             u_i = float(v_fin[0]) + prop_inflow_mps
             v_n_i = float(np.dot(v_fin, fg.normal_axis_b))
             speed_2d = math.hypot(u_i, v_n_i)
@@ -330,7 +340,7 @@ class ActuatorModel:
                 * eff_scale
             )
             f_i = q_dyn * (cl * e_lift + cd * e_drag)
-            m_i = np.cross(fg.position_b_m, f_i)
+            m_i = cross3(fg.position_b_m, f_i)
 
             total_f += f_i
             total_m += m_i

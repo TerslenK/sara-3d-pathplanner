@@ -157,6 +157,8 @@ def test_ballistic_model_matches_analytic_vacuum_parabola() -> None:
             "payload": veh.payload.model_copy(
                 update={
                     "rocket_air_drag_coeff": 0.0,
+                    "rocket_tube_friction_n": 0.0,
+                    "rocket_cl_alpha_per_rad": 0.0,
                     "rocket_exit_nose_b_m": (0.0, 0.0, 0.0),
                     "rocket_exit_speed_mps": 12.0,
                 }

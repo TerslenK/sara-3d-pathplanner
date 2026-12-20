@@ -243,3 +243,13 @@ def three_to_ned_quat(q_three: NDArray[np.float64]) -> NDArray[np.float64]:
         NED_TO_THREE_QUAT,
     )
     return quat_normalize(q_ned)
+
+
+def cross3(a: NDArray[np.float64], b: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Exact 3D cross product avoiding NumPy 2.x np.cross axis-normalization overhead."""
+    ax, ay, az = float(a[0]), float(a[1]), float(a[2])
+    bx, by, bz = float(b[0]), float(b[1]), float(b[2])
+    return np.array(
+        [ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx],
+        dtype=np.float64,
+    )

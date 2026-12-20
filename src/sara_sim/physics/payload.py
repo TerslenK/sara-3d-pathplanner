@@ -1,4 +1,4 @@
-"""Hatch mechanism, rocket separation dynamics (mass/CG shift & recoil), and 3-DOF ballistics."""
+"""Hatch mechanism, rocket separation (mass/CG/recoil/rail tip-off), and 6-DOF flight."""
 
 from __future__ import annotations
 
@@ -9,12 +9,18 @@ import numpy as np
 from numpy.typing import NDArray
 
 from sara_sim.config.schemas import VehicleConfig
-from sara_sim.core.frames import GRAVITY_MPS2, quat_to_rotation_matrix
+from sara_sim.core.frames import (
+    GRAVITY_MPS2,
+    quat_derivative,
+    quat_normalize,
+    quat_to_euler_rad,
+    quat_to_rotation_matrix,
+)
 from sara_sim.core.types import PayloadState, RocketFlightState, VehicleState
 
 
 class PayloadModel:
-    """Models nose hatch drag/pitch perturbation, rocket release dynamics, and ballistic flight."""
+    """Models nose hatch perturbation, rail launch dynamics, and 6-DOF aerodynamic rocket flight."""
 
     def __init__(self, vehicle: VehicleConfig) -> None:
         self.vehicle = vehicle
@@ -27,6 +33,14 @@ class PayloadModel:
         self._rocket_cg_b = np.asarray(self.cfg.rocket_cg_b_m, dtype=np.float64)
         self._rocket_exit_b = np.asarray(self.cfg.rocket_exit_nose_b_m, dtype=np.float64)
         self._rocket_area_m2 = 0.25 * math.pi * (self.cfg.rocket_diameter_m**2)
+        self._rocket_inertia = np.array(
+            [
+                self.cfg.rocket_inertia_axial_kg_m2,
+                self.cfg.rocket_inertia_transverse_kg_m2,
+                self.cfg.rocket_inertia_transverse_kg_m2,
+            ],
+            dtype=np.float64,
+        )
 
         self._state = PayloadState()
 
@@ -37,6 +51,13 @@ class PayloadModel:
     def reset(self) -> None:
         """Reset hatch to closed and model rocket to attached inside nose tube."""
         self._state = PayloadState()
+
+    def effective_exit_speed_mps(self) -> float:
+        """Net launch-tube muzzle exit speed after guide-rail sliding friction loss [m/s]."""
+        dv_fric = (
+            self.cfg.rocket_tube_friction_n * self.cfg.rocket_launch_stroke_s
+        ) / self.cfg.rocket_mass_kg
+        return max(1.0, self.cfg.rocket_exit_speed_mps - dv_fric)
 
     def current_mass_properties(
         self,
@@ -96,7 +117,7 @@ class PayloadModel:
             elapsed = time_s - self._state.rocket_release_time_s
             if 0.0 <= elapsed <= self.cfg.rocket_launch_stroke_s:
                 recoil_force_n = (
-                    self.cfg.rocket_mass_kg * self.cfg.rocket_exit_speed_mps
+                    self.cfg.rocket_mass_kg * self.effective_exit_speed_mps()
                 ) / self.cfg.rocket_launch_stroke_s
                 wrench[0] -= recoil_force_n
                 self._state.recoil_active = True
@@ -107,23 +128,91 @@ class PayloadModel:
 
         return wrench
 
-    def _rocket_accel_ned(
+    def _rocket_6dof_derivative(
         self,
-        vel_ned_mps: NDArray[np.float64],
+        y: NDArray[np.float64],
         wind_ned_mps: NDArray[np.float64] | None = None,
     ) -> NDArray[np.float64]:
-        v_rel = vel_ned_mps - wind_ned_mps if wind_ned_mps is not None else vel_ned_mps
-        speed = float(np.linalg.norm(v_rel))
-        drag_acc = (
-            -0.5
-            * self.cfg.rocket_air_density_kg_m3
-            * self.cfg.rocket_air_drag_coeff
-            * self._rocket_area_m2
-            * speed
-            * v_rel
-            / self.cfg.rocket_mass_kg
+        """Compute 13-element 6-DOF rocket state derivative [pos(3), vel(3), quat(4), omega(3)]."""
+        vel_n = y[3:6]
+        quat = quat_normalize(y[6:10])
+        omega_b = y[10:13]
+        R_r_n = quat_to_rotation_matrix(quat)
+
+        v_rel_n = vel_n - wind_ned_mps if wind_ned_mps is not None else vel_n
+        v_rel_b = R_r_n.T @ v_rel_n
+        speed = float(np.linalg.norm(v_rel_b))
+
+        f_aero_b = np.zeros(3, dtype=np.float64)
+        m_aero_b = np.zeros(3, dtype=np.float64)
+
+        if speed > 1e-4:
+            rho = self.cfg.rocket_air_density_kg_m3
+            area = self._rocket_area_m2
+            length = self.cfg.rocket_length_m
+            diam = self.cfg.rocket_diameter_m
+            q_dyn = 0.5 * rho * speed * speed
+
+            u_b = float(v_rel_b[0])
+            v_perp = np.array([0.0, float(v_rel_b[1]), float(v_rel_b[2])], dtype=np.float64)
+            v_perp_mag = float(np.linalg.norm(v_perp))
+            alpha_tot = math.atan2(v_perp_mag, max(abs(u_b), 1e-4))
+            sin_a = v_perp_mag / speed
+
+            # Body-axis aerodynamics (Barrowman/OpenRocket): axial drag + normal lift/crossflow
+            f_axial_b = np.array(
+                [-q_dyn * area * self.cfg.rocket_air_drag_coeff * (u_b / speed), 0.0, 0.0],
+                dtype=np.float64,
+            )
+            stall_taper = 1.0 / (1.0 + (alpha_tot / 0.65) ** 2)
+            forward_factor = max(0.0, u_b / speed)
+            cd_cross = 1.1 if self.cfg.rocket_air_drag_coeff > 0.0 else 0.0
+            cn_eff = (
+                self.cfg.rocket_cl_alpha_per_rad * forward_factor * stall_taper + cd_cross * sin_a
+            )
+            f_normal_b = -q_dyn * area * cn_eff * (v_perp / speed)
+            f_aero_b = f_axial_b + f_normal_b
+
+            # Weathercock restoring moment: C_P aft of C_G by static margin d_sm > 0
+            # M_restoring = r_cp x F_normal = [-d_sm, 0, 0] x [0, Fy, Fz] = [0, +d_sm*Fz, -d_sm*Fy]
+            if self.cfg.rocket_cl_alpha_per_rad > 1e-6:
+                d_sm = length * (
+                    self.cfg.rocket_cm_alpha_per_rad / self.cfg.rocket_cl_alpha_per_rad
+                )
+            else:
+                d_sm = 0.0
+            m_weathercock = np.array(
+                [0.0, d_sm * float(f_normal_b[2]), -d_sm * float(f_normal_b[1])],
+                dtype=np.float64,
+            )
+
+            # Fin aerodynamic pitch/yaw/roll damping moments
+            v_ref = max(speed, 0.5)
+            c_damp_tr = (
+                q_dyn * area * length * self.cfg.rocket_cm_q_per_rad * (length / (2.0 * v_ref))
+            )
+            c_damp_ax = q_dyn * area * diam * 0.25 * (diam / (2.0 * v_ref))
+            m_damp = np.array(
+                [
+                    -c_damp_ax * float(omega_b[0]),
+                    -c_damp_tr * float(omega_b[1]),
+                    -c_damp_tr * float(omega_b[2]),
+                ],
+                dtype=np.float64,
+            )
+            m_aero_b = m_weathercock + m_damp
+
+        acc_n = (
+            np.array([0.0, 0.0, GRAVITY_MPS2], dtype=np.float64)
+            + (R_r_n @ f_aero_b) / self.cfg.rocket_mass_kg
         )
-        return np.array([0.0, 0.0, GRAVITY_MPS2], dtype=np.float64) + drag_acc
+        quat_dot = quat_derivative(quat, omega_b)
+
+        # Rigid-body Euler rotational dynamics I*omega_dot + omega x (I*omega) = M_aero
+        h_ang = self._rocket_inertia * omega_b
+        omega_dot = (m_aero_b - np.cross(omega_b, h_ang)) / self._rocket_inertia
+
+        return np.concatenate((vel_n, acc_n, quat_dot, omega_dot))
 
     def _step_ballistic_rk4(
         self,
@@ -135,26 +224,20 @@ class PayloadModel:
         if rf is None or rf.impacted or dt_s <= 0.0:
             return
 
+        y0 = np.concatenate((rf.pos_ned_m, rf.vel_ned_mps, rf.quat_b_to_n, rf.omega_body_rad_s))
         p0 = rf.pos_ned_m.copy()
         v0 = rf.vel_ned_mps.copy()
 
-        k1_p = v0
-        k1_v = self._rocket_accel_ned(v0, wind_ned_mps)
+        k1 = self._rocket_6dof_derivative(y0, wind_ned_mps)
+        k2 = self._rocket_6dof_derivative(y0 + 0.5 * dt_s * k1, wind_ned_mps)
+        k3 = self._rocket_6dof_derivative(y0 + 0.5 * dt_s * k2, wind_ned_mps)
+        k4 = self._rocket_6dof_derivative(y0 + dt_s * k3, wind_ned_mps)
 
-        v2 = v0 + 0.5 * dt_s * k1_v
-        k2_p = v2
-        k2_v = self._rocket_accel_ned(v2, wind_ned_mps)
-
-        v3 = v0 + 0.5 * dt_s * k2_v
-        k3_p = v3
-        k3_v = self._rocket_accel_ned(v3, wind_ned_mps)
-
-        v4 = v0 + dt_s * k3_v
-        k4_p = v4
-        k4_v = self._rocket_accel_ned(v4, wind_ned_mps)
-
-        p1 = p0 + (dt_s / 6.0) * (k1_p + 2.0 * k2_p + 2.0 * k3_p + k4_p)
-        v1 = v0 + (dt_s / 6.0) * (k1_v + 2.0 * k2_v + 2.0 * k3_v + k4_v)
+        y1 = y0 + (dt_s / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
+        p1 = y1[0:3]
+        v1 = y1[3:6]
+        q1 = quat_normalize(y1[6:10])
+        w1 = y1[10:13]
 
         rf.time_since_release_s += dt_s
 
@@ -177,6 +260,8 @@ class PayloadModel:
             p_imp = p0 + frac * (p1 - p0)
             rf.pos_ned_m = p_imp
             rf.vel_ned_mps = v0 + frac * (v1 - v0)
+            rf.quat_b_to_n = q1
+            rf.omega_body_rad_s = np.zeros(3, dtype=np.float64)
             rf.impacted = True
             rf.impact_pos_ned_m = p_imp.copy()
             rf.horizontal_distance_m = float(
@@ -188,12 +273,19 @@ class PayloadModel:
         else:
             rf.pos_ned_m = p1
             rf.vel_ned_mps = v1
+            rf.quat_b_to_n = q1
+            rf.omega_body_rad_s = w1
             rf.horizontal_distance_m = float(
                 math.hypot(
                     float(p1[0] - rf.release_pos_ned_m[0]),
                     float(p1[1] - rf.release_pos_ned_m[1]),
                 )
             )
+
+        r_rad, p_rad, y_rad = quat_to_euler_rad(rf.quat_b_to_n)
+        rf.roll_deg = math.degrees(r_rad)
+        rf.pitch_deg = math.degrees(p_rad)
+        rf.yaw_deg = math.degrees(y_rad)
 
     def step(
         self,
@@ -204,7 +296,7 @@ class PayloadModel:
         surface_elevation_fn: Callable[[float, float], float] | None = None,
         wind_ned_mps: NDArray[np.float64] | None = None,
     ) -> PayloadState:
-        """Advance hatch mechanism, handle rocket separation, and integrate ballistic flight."""
+        """Advance hatch mechanism, handle rocket separation, and integrate 6-DOF flight."""
         if hatch_open_cmd and dt_s > 0.0:
             rate = 1.0 / self.cfg.hatch_open_duration_s
             self._state.hatch_open_fraction = min(
@@ -218,14 +310,38 @@ class PayloadModel:
                 self._state.hatch_collision = True
             else:
                 R_b_n = quat_to_rotation_matrix(vehicle_state.quat_b_to_n)
+                v_exit_eff = self.effective_exit_speed_mps()
                 release_pos = vehicle_state.pos_ned_m + R_b_n @ self._rocket_exit_b
                 nose_vel_body = vehicle_state.vel_body_mps + np.cross(
                     vehicle_state.omega_body_rad_s, self._rocket_exit_b
                 )
-                exit_vel_body = nose_vel_body + np.array(
-                    [self.cfg.rocket_exit_speed_mps, 0.0, 0.0], dtype=np.float64
-                )
+                exit_vel_body = nose_vel_body + np.array([v_exit_eff, 0.0, 0.0], dtype=np.float64)
                 release_vel = R_b_n @ exit_vel_body
+
+                # Rail-exit tip-off angular rate: SARA body pitch/yaw rate + overhang gravity dip
+                s_tip = self.cfg.rocket_tipoff_rate_scale
+                dt_overhang = 0.25 * self.cfg.rocket_length_m / max(v_exit_eff, 1.0)
+                q_grav_tip = (
+                    -s_tip
+                    * (
+                        self.cfg.rocket_mass_kg
+                        * GRAVITY_MPS2
+                        * math.cos(vehicle_state.pitch_rad)
+                        * (0.25 * self.cfg.rocket_length_m)
+                        / self.cfg.rocket_inertia_transverse_kg_m2
+                    )
+                    * dt_overhang
+                )
+                omega_init = np.array(
+                    [
+                        0.0,
+                        s_tip * float(vehicle_state.omega_body_rad_s[1]) + q_grav_tip,
+                        s_tip * float(vehicle_state.omega_body_rad_s[2]),
+                    ],
+                    dtype=np.float64,
+                )
+                q_init = quat_normalize(vehicle_state.quat_b_to_n.copy())
+                r0, p0, y0 = quat_to_euler_rad(q_init)
 
                 self._state.rocket_attached = False
                 self._state.rocket_release_time_s = vehicle_state.time_s
@@ -234,6 +350,11 @@ class PayloadModel:
                     pos_ned_m=release_pos.copy(),
                     vel_ned_mps=release_vel.copy(),
                     release_pos_ned_m=release_pos.copy(),
+                    quat_b_to_n=q_init,
+                    omega_body_rad_s=omega_init,
+                    roll_deg=math.degrees(r0),
+                    pitch_deg=math.degrees(p0),
+                    yaw_deg=math.degrees(y0),
                 )
 
         if self._state.rocket_flight is not None and not self._state.rocket_flight.impacted:

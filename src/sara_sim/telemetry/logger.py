@@ -105,6 +105,9 @@ class TelemetryRow:
     rocket_pos_x_m: float
     rocket_pos_y_m: float
     rocket_pos_z_m: float
+    rocket_roll_deg: float = float("nan")
+    rocket_pitch_deg: float = float("nan")
+    rocket_yaw_deg: float = float("nan")
 
     @classmethod
     def from_step(
@@ -194,6 +197,9 @@ class TelemetryRow:
             rocket_pos_x_m=float(rf.pos_ned_m[0]) if rf is not None else nan,
             rocket_pos_y_m=float(rf.pos_ned_m[1]) if rf is not None else nan,
             rocket_pos_z_m=float(rf.pos_ned_m[2]) if rf is not None else nan,
+            rocket_roll_deg=rf.roll_deg if rf is not None else nan,
+            rocket_pitch_deg=rf.pitch_deg if rf is not None else nan,
+            rocket_yaw_deg=rf.yaw_deg if rf is not None else nan,
         )
 
 

@@ -3,7 +3,7 @@ import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { nedToThreeVec } from "../math/frames";
-import type { ArenaBounds, TelemetryFrame } from "../types/sara";
+import type { ArenaBounds, TelemetryFrame, WaveModel } from "../types/sara";
 import type { SplashEvent } from "./HydroEffects";
 
 const WATER_VERT = /* glsl */ `
@@ -326,11 +326,15 @@ const VOLUME_WALL_FRAG = /* glsl */ `
 export function WaterAndGrid({
   arena,
   enableWaves,
+  waveModel = "airy",
+  significantWaveHeightM = 0.25,
   activeFrame,
   splashes
 }: {
   arena: ArenaBounds;
   enableWaves: boolean;
+  waveModel?: WaveModel;
+  significantWaveHeightM?: number;
   activeFrame: TelemetryFrame | null;
   splashes: SplashEvent[];
 }) {
@@ -343,10 +347,16 @@ export function WaterAndGrid({
   const waterMatRef = useRef<THREE.ShaderMaterial | null>(null);
   const seabedMatRef = useRef<THREE.ShaderMaterial | null>(null);
 
+  const visualWaveAmp = !enableWaves
+    ? 0.045
+    : waveModel === "jonswap"
+      ? Math.max(0.12, Math.min(0.65, significantWaveHeightM * 0.72))
+      : 0.14;
+
   const waterUniforms = useMemo(
     () => ({
       uTime: { value: 0 },
-      uWaveAmp: { value: enableWaves ? 0.14 : 0.045 },
+      uWaveAmp: { value: visualWaveAmp },
       uXMin: { value: arena.x_min_m },
       uXMax: { value: arena.x_max_m },
       uYMin: { value: arena.y_min_m },
@@ -371,13 +381,13 @@ export function WaterAndGrid({
 
   useEffect(() => {
     if (waterMatRef.current) {
-      waterMatRef.current.uniforms.uWaveAmp.value = enableWaves ? 0.14 : 0.045;
+      waterMatRef.current.uniforms.uWaveAmp.value = visualWaveAmp;
       waterMatRef.current.uniforms.uXMin.value = arena.x_min_m;
       waterMatRef.current.uniforms.uXMax.value = arena.x_max_m;
       waterMatRef.current.uniforms.uYMin.value = arena.y_min_m;
       waterMatRef.current.uniforms.uYMax.value = arena.y_max_m;
     }
-  }, [arena, enableWaves]);
+  }, [arena, visualWaveAmp]);
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);

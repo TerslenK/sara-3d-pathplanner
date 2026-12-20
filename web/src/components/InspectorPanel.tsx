@@ -1,12 +1,15 @@
 import { useState } from "react";
 import { useEditorStore } from "../store/useEditorStore";
-import type { FinLayout, TurnDirection } from "../types/sara";
+import type { FinLayout, TurnDirection, WaveModel } from "../types/sara";
 import {
+  AnalyticsIcon,
   ChevronIcon,
   LockIcon,
   MoveIcon,
   PlusIcon,
+  ResetIcon,
   RotateIcon,
+  SaveIcon,
   TrashIcon,
   UnlockIcon,
   UploadIcon
@@ -81,6 +84,9 @@ export function InspectorPanel() {
   const inspectorOpen = useEditorStore((s) => s.inspectorOpen);
   const presets = useEditorStore((s) => s.presets);
   const rules = useEditorStore((s) => s.rules);
+  const vehicle = useEditorStore((s) => s.vehicle);
+  const vehicleOverrides = useEditorStore((s) => s.vehicleOverrides);
+  const savingVehicle = useEditorStore((s) => s.savingVehicle);
   const mission = useEditorStore((s) => s.mission);
   const splineEval = useEditorStore((s) => s.splineEval);
   const selectedIdx = useEditorStore((s) => s.selectedWpIndex);
@@ -94,6 +100,10 @@ export function InspectorPanel() {
   const currentX = useEditorStore((s) => s.currentX);
   const currentY = useEditorStore((s) => s.currentY);
   const enableWaves = useEditorStore((s) => s.enableWaves);
+  const waveModel = useEditorStore((s) => s.waveModel);
+  const significantWaveHeightM = useEditorStore((s) => s.significantWaveHeightM);
+  const windX = useEditorStore((s) => s.windX);
+  const windY = useEditorStore((s) => s.windY);
   const seed = useEditorStore((s) => s.seed);
   const simulating = useEditorStore((s) => s.simulating);
   const liveStreaming = useEditorStore((s) => s.liveStreaming);
@@ -109,7 +119,11 @@ export function InspectorPanel() {
   const showGhostAuvs = useEditorStore((s) => s.showGhostAuvs);
 
   const setUiMode = useEditorStore((s) => s.setUiMode);
+  const setAnalyticsOpen = useEditorStore((s) => s.setAnalyticsOpen);
   const loadArenaPreset = useEditorStore((s) => s.loadArenaPreset);
+  const setVehicleOverride = useEditorStore((s) => s.setVehicleOverride);
+  const resetVehicleOverrides = useEditorStore((s) => s.resetVehicleOverrides);
+  const saveVehicleDesign = useEditorStore((s) => s.saveVehicleDesign);
   const setSelectedWp = useEditorStore((s) => s.setSelectedWp);
   const setGizmoMode = useEditorStore((s) => s.setGizmoMode);
   const toggleWaypointLock = useEditorStore((s) => s.toggleWaypointLock);
@@ -640,10 +654,48 @@ export function InspectorPanel() {
                 onChange={(v) => setSimParam("strictLiteralTable", v)}
               />
               <ToggleSwitch
-                label="Airy Surface Waves (0.12 m)"
+                label="Surface Waves"
                 checked={enableWaves}
                 onChange={(v) => setSimParam("enableWaves", v)}
               />
+
+              {enableWaves && (
+                <>
+                  <div className="field-inline">
+                    <span>Sea Spectrum</span>
+                    <div className="segmented">
+                      {(["airy", "jonswap"] as WaveModel[]).map((wm) => (
+                        <button
+                          key={wm}
+                          className={waveModel === wm ? "seg-btn active" : "seg-btn"}
+                          onClick={() => setSimParam("waveModel", wm)}
+                        >
+                          {wm === "airy" ? "Airy" : "JONSWAP"}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  {waveModel === "jonswap" && (
+                    <label className="field-label">
+                      Significant Wave Height H_s (m)
+                      <input
+                        className="field-input"
+                        type="number"
+                        step="0.05"
+                        min="0.05"
+                        max="1.2"
+                        value={significantWaveHeightM}
+                        onChange={(e) =>
+                          setSimParam(
+                            "significantWaveHeightM",
+                            Math.max(0.05, Number(e.target.value))
+                          )
+                        }
+                      />
+                    </label>
+                  )}
+                </>
+              )}
 
               <div className="field-grid-2">
                 <label className="field-label">
@@ -664,6 +716,26 @@ export function InspectorPanel() {
                     step="0.02"
                     value={currentY}
                     onChange={(e) => setSimParam("currentY", Number(e.target.value))}
+                  />
+                </label>
+                <label className="field-label">
+                  Wind u_w (m/s)
+                  <input
+                    className="field-input"
+                    type="number"
+                    step="0.5"
+                    value={windX}
+                    onChange={(e) => setSimParam("windX", Number(e.target.value))}
+                  />
+                </label>
+                <label className="field-label">
+                  Wind v_w (m/s)
+                  <input
+                    className="field-input"
+                    type="number"
+                    step="0.5"
+                    value={windY}
+                    onChange={(e) => setSimParam("windY", Number(e.target.value))}
                   />
                 </label>
                 <label className="field-label">
@@ -705,7 +777,228 @@ export function InspectorPanel() {
                   </button>
                 )}
               </div>
+              <button
+                className="btn-soft"
+                style={{ width: "100%", marginTop: 2 }}
+                onClick={() => setAnalyticsOpen(true)}
+              >
+                <AnalyticsIcon size={13} /> Open E2 (3-DOF) &amp; E5 Analytics
+              </button>
             </AccordionCard>
+
+            {/* 3B. Modular Vehicle & Rocket Designer */}
+            {vehicle && (() => {
+              const rho = rules?.arena.water_density_kg_m3 ?? 1025.0;
+              const dryMass = vehicleOverrides.dry_mass_kg ?? vehicle.mass_properties.dry_mass_kg;
+              const trimOffset =
+                vehicleOverrides.trim_mass_offset_kg ?? vehicle.mass_properties.trim_mass_offset_kg;
+              const dispVol =
+                vehicleOverrides.displaced_volume_m3 ?? vehicle.geometry.displaced_volume_m3;
+              const fNet = (rho * dispVol - (dryMass + trimOffset)) * 9.80665;
+              const overrideCount = Object.keys(vehicleOverrides).length;
+
+              return (
+                <AccordionCard
+                  title="Vehicle & Rocket Designer"
+                  badge={overrideCount > 0 ? `${overrideCount} edited` : `F_net ${fNet >= 0 ? "+" : ""}${fNet.toFixed(1)}N`}
+                >
+                  <div className={`status-pill ${fNet >= 0 && fNet <= 10 ? "ok" : "err"}`}>
+                    <span>Net Buoyancy F_net</span>
+                    <span style={{ fontVariantNumeric: "tabular-nums" }}>
+                      {fNet >= 0 ? "+" : ""}
+                      {fNet.toFixed(2)} N
+                    </span>
+                  </div>
+                  <div className="field-grid-2">
+                    <label className="field-label">
+                      Dry Mass (kg)
+                      <input
+                        className="field-input"
+                        type="number"
+                        step="0.1"
+                        min="5"
+                        max="25"
+                        value={dryMass}
+                        onChange={(e) =>
+                          setVehicleOverride("dry_mass_kg", Number(e.target.value))
+                        }
+                      />
+                    </label>
+                    <label className="field-label">
+                      Trim Ballast (kg)
+                      <input
+                        className="field-input"
+                        type="number"
+                        step="0.05"
+                        min="-3"
+                        max="3"
+                        value={trimOffset}
+                        onChange={(e) =>
+                          setVehicleOverride("trim_mass_offset_kg", Number(e.target.value))
+                        }
+                      />
+                    </label>
+                    <label className="field-label">
+                      C_G X-Offset (m)
+                      <input
+                        className="field-input"
+                        type="number"
+                        step="0.005"
+                        min="-0.15"
+                        max="0.15"
+                        value={vehicleOverrides.cg_x_m ?? vehicle.mass_properties.r_cg_b_m[0]}
+                        onChange={(e) => setVehicleOverride("cg_x_m", Number(e.target.value))}
+                      />
+                    </label>
+                    <label className="field-label">
+                      C_B Z-Offset (m)
+                      <input
+                        className="field-input"
+                        type="number"
+                        step="0.002"
+                        min="-0.06"
+                        max="0.0"
+                        value={vehicleOverrides.cb_z_m ?? vehicle.mass_properties.r_cb_b_m[2]}
+                        onChange={(e) => setVehicleOverride("cb_z_m", Number(e.target.value))}
+                      />
+                    </label>
+                    <label className="field-label">
+                      Hull Length (m)
+                      <input
+                        className="field-input"
+                        type="number"
+                        step="0.02"
+                        min="0.6"
+                        max="1.2"
+                        value={vehicleOverrides.length_m ?? vehicle.geometry.length_m}
+                        onChange={(e) => setVehicleOverride("length_m", Number(e.target.value))}
+                      />
+                    </label>
+                    <label className="field-label">
+                      Hull Diameter (m)
+                      <input
+                        className="field-input"
+                        type="number"
+                        step="0.005"
+                        min="0.08"
+                        max="0.2"
+                        value={vehicleOverrides.max_diameter_m ?? vehicle.geometry.max_diameter_m}
+                        onChange={(e) =>
+                          setVehicleOverride("max_diameter_m", Number(e.target.value))
+                        }
+                      />
+                    </label>
+                    <label className="field-label">
+                      Drag Scale (×)
+                      <input
+                        className="field-input"
+                        type="number"
+                        step="0.05"
+                        min="0.4"
+                        max="2.5"
+                        value={vehicleOverrides.drag_scale ?? vehicle.hydrodynamics.drag_scale}
+                        onChange={(e) => setVehicleOverride("drag_scale", Number(e.target.value))}
+                      />
+                    </label>
+                    <label className="field-label">
+                      Fin Effectiveness (×)
+                      <input
+                        className="field-input"
+                        type="number"
+                        step="0.05"
+                        min="0.4"
+                        max="2.0"
+                        value={
+                          vehicleOverrides.fin_effectiveness_scale ??
+                          vehicle.fins.effectiveness_scale
+                        }
+                        onChange={(e) =>
+                          setVehicleOverride("fin_effectiveness_scale", Number(e.target.value))
+                        }
+                      />
+                    </label>
+                    <label className="field-label">
+                      Max Prop RPM
+                      <input
+                        className="field-input"
+                        type="number"
+                        step="100"
+                        min="1200"
+                        max="4500"
+                        value={vehicleOverrides.max_rpm ?? vehicle.propulsion.max_rpm}
+                        onChange={(e) => setVehicleOverride("max_rpm", Number(e.target.value))}
+                      />
+                    </label>
+                    <label className="field-label">
+                      ESC Power Cap (W)
+                      <input
+                        className="field-input"
+                        type="number"
+                        step="20"
+                        min="60"
+                        max="1200"
+                        value={
+                          vehicleOverrides.max_shaft_power_w ??
+                          vehicle.propulsion.max_shaft_power_w
+                        }
+                        onChange={(e) =>
+                          setVehicleOverride("max_shaft_power_w", Number(e.target.value))
+                        }
+                      />
+                    </label>
+                    <label className="field-label">
+                      Rocket Mass (kg)
+                      <input
+                        className="field-input"
+                        type="number"
+                        step="0.05"
+                        min="0.1"
+                        max="2.0"
+                        value={vehicleOverrides.rocket_mass_kg ?? vehicle.payload.rocket_mass_kg}
+                        onChange={(e) =>
+                          setVehicleOverride("rocket_mass_kg", Number(e.target.value))
+                        }
+                      />
+                    </label>
+                    <label className="field-label">
+                      Rocket Muzzle (m/s)
+                      <input
+                        className="field-input"
+                        type="number"
+                        step="0.5"
+                        min="4"
+                        max="22"
+                        value={
+                          vehicleOverrides.rocket_exit_speed_mps ??
+                          vehicle.payload.rocket_exit_speed_mps
+                        }
+                        onChange={(e) =>
+                          setVehicleOverride("rocket_exit_speed_mps", Number(e.target.value))
+                        }
+                      />
+                    </label>
+                  </div>
+                  <div style={{ display: "flex", gap: 6, marginTop: 4 }}>
+                    <button
+                      className="btn-soft"
+                      style={{ flex: 1 }}
+                      disabled={overrideCount === 0}
+                      onClick={resetVehicleOverrides}
+                    >
+                      <ResetIcon size={12} /> Reset
+                    </button>
+                    <button
+                      className="btn-soft"
+                      style={{ flex: 1 }}
+                      disabled={savingVehicle}
+                      onClick={() => void saveVehicleDesign()}
+                    >
+                      <SaveIcon size={12} /> {savingVehicle ? "Saving..." : "Save YAML"}
+                    </button>
+                  </div>
+                </AccordionCard>
+              );
+            })()}
 
             {/* 4. TEKNOFEST 2027 Scorecard */}
             {ev && (

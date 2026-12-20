@@ -239,11 +239,20 @@ class EnvironmentState:
 
 @dataclass(slots=True)
 class RocketFlightState:
-    """3-DOF ballistic flight state of the separated non-energetic model rocket."""
+    """6-DOF aerodynamic flight state of the separated non-energetic model rocket."""
 
     pos_ned_m: NDArray[np.float64]
     vel_ned_mps: NDArray[np.float64]
     release_pos_ned_m: NDArray[np.float64]
+    quat_b_to_n: NDArray[np.float64] = field(
+        default_factory=lambda: np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64)
+    )
+    omega_body_rad_s: NDArray[np.float64] = field(
+        default_factory=lambda: np.zeros(3, dtype=np.float64)
+    )
+    roll_deg: float = 0.0
+    pitch_deg: float = 0.0
+    yaw_deg: float = 0.0
     time_since_release_s: float = 0.0
     impacted: bool = False
     impact_pos_ned_m: NDArray[np.float64] | None = None

@@ -118,3 +118,70 @@ def test_api_websocket_live_sil_streaming() -> None:
 
     assert frames_seen >= 5
     assert completed is True
+
+
+def test_api_vehicle_overrides_jonswap_and_e2_e5_analytics() -> None:
+    client = TestClient(app)
+
+    # All 4 Zorlu mission presets are exposed cleanly
+    presets = client.get("/api/presets").json()
+    for mid in ("z1a_depth_maneuver", "z1b_figure8", "z1_chained_nav", "z2_advanced_launch"):
+        assert mid in presets["missions"]
+
+    # Simulate Z1-A with JONSWAP irregular waves, wind, and live vehicle_overrides
+    z1a = client.get("/api/missions/z1a_depth_maneuver").json()
+    sim = client.post(
+        "/api/simulate",
+        json={
+            "mission": z1a,
+            "vehicle_id": "default_sara",
+            "fin_layout": "X",
+            "vehicle_overrides": {"drag_scale": 1.05, "max_rpm": 3000.0},
+            "perfect_state": True,
+            "enable_waves": True,
+            "wave_model": "jonswap",
+            "significant_wave_height_m": 0.18,
+            "wind_ned_mps": [2.0, -1.0, 0.0],
+            "seed": 17,
+            "frame_stride": 5,
+        },
+    )
+    assert sim.status_code == 200
+    sim_data = sim.json()
+    assert sim_data["evaluation"]["mission_type"] == "Z1-A"
+    assert sim_data["evaluation"]["passed"] is True
+    assert sim_data["evaluation"]["total_score"] >= 85
+
+    # In-GUI E2 3-DOF analytics endpoint
+    e2_resp = client.post(
+        "/api/analytics/e2",
+        json={
+            "vehicle_id": "default_sara",
+            "fin_layout": "X",
+            "vehicle_overrides": {"drag_scale": 1.0},
+            "water_density_kg_m3": 1025.0,
+        },
+    )
+    assert e2_resp.status_code == 200
+    e2 = e2_resp.json()
+    assert e2["all_open_loop_stable"] is True
+    assert len(e2["trim_points"]) == 6
+    assert len(e2["step_series"]["time_s"]) > 20
+    assert len(e2["t2_ascent_series"]["x_m"]) > 20
+
+    # In-GUI E5 OAT sensitivity sweep endpoint (fast 1-parameter check)
+    e5_resp = client.post(
+        "/api/analytics/e5",
+        json={
+            "mission": z1a,
+            "vehicle_id": "default_sara",
+            "perfect_state": True,
+            "parameters": {"drag_scale": [0.9, 1.1]},
+            "seed": 42,
+        },
+    )
+    assert e5_resp.status_code == 200
+    e5 = e5_resp.json()
+    assert e5["n_runs"] == 3
+    assert e5["pass_rate"] >= 0.99
+    assert len(e5["oat_sensitivity"]) == 1

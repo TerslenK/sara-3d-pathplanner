@@ -2,6 +2,8 @@
 
 import type {
   CompetitionRulesConfig,
+  E2AnalyticsResponse,
+  E5AnalyticsResponse,
   FinLayout,
   ImportedLogResponse,
   MissionConfig,
@@ -10,6 +12,8 @@ import type {
   SplineEvaluateResponse,
   TurnDirection,
   VehicleConfig,
+  VehicleOverrides,
+  WaveModel,
   Waypoint3D
 } from "../types/sara";
 
@@ -33,6 +37,15 @@ export const saraApi = {
   getRules: (presetId: string) => jsonFetch<CompetitionRulesConfig>(`/api/rules/${presetId}`),
   getVehicle: (vehicleId: string) => jsonFetch<VehicleConfig>(`/api/vehicles/${vehicleId}`),
   getMission: (missionId: string) => jsonFetch<MissionConfig>(`/api/missions/${missionId}`),
+
+  saveVehicle: (vehicleId: string, overrides: VehicleOverrides, finLayout?: FinLayout) =>
+    jsonFetch<{ saved: boolean; vehicle_id: string; vehicle: VehicleConfig }>(
+      `/api/vehicles/${vehicleId}`,
+      {
+        method: "POST",
+        body: JSON.stringify({ vehicle_overrides: overrides, fin_layout: finLayout ?? null })
+      }
+    ),
 
   saveMission: (missionId: string, mission: MissionConfig) =>
     jsonFetch<{ saved: boolean; mission_id: string }>(`/api/missions/${missionId}`, {
@@ -61,15 +74,45 @@ export const saraApi = {
     mission: MissionConfig;
     vehicle_id: string;
     fin_layout: FinLayout;
+    vehicle_overrides?: VehicleOverrides | null;
     arena_preset: string;
     perfect_state: boolean;
     strict_literal_table: boolean;
     current_ned_mps: [number, number, number] | null;
     enable_waves: boolean;
+    wave_model?: WaveModel;
+    significant_wave_height_m?: number;
+    wind_ned_mps?: [number, number, number] | null;
     seed: number;
     frame_stride?: number;
   }) =>
     jsonFetch<SimulateResponse>("/api/simulate", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+
+  runE2Analytics: (payload: {
+    vehicle_id: string;
+    fin_layout?: FinLayout | null;
+    vehicle_overrides?: VehicleOverrides | null;
+    water_density_kg_m3?: number;
+  }) =>
+    jsonFetch<E2AnalyticsResponse>("/api/analytics/e2", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+
+  runE5Analytics: (payload: {
+    mission: MissionConfig;
+    vehicle_id: string;
+    fin_layout?: FinLayout | null;
+    vehicle_overrides?: VehicleOverrides | null;
+    arena_preset: string;
+    perfect_state?: boolean;
+    parameters?: Record<string, [number, number]>;
+    seed?: number;
+  }) =>
+    jsonFetch<E5AnalyticsResponse>("/api/analytics/e5", {
       method: "POST",
       body: JSON.stringify(payload)
     }),

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -164,7 +165,7 @@ class GNCStack:
             g_ref = self.guidance.launch_ascent_ref(
                 est=est_state,
                 target_pitch_deg=fsm_out.launch_pitch_deg,
-                target_heading_rad=0.0,
+                target_heading_rad=math.radians(fsm_out.launch_heading_deg),
                 ascent_speed_mps=fsm_out.launch_speed_mps,
             )
         elif fsm_out.state in {
@@ -178,7 +179,7 @@ class GNCStack:
             g_ref = self.guidance.launch_ascent_ref(
                 est=est_state,
                 target_pitch_deg=fsm_out.launch_pitch_deg,
-                target_heading_rad=0.0,
+                target_heading_rad=math.radians(fsm_out.launch_heading_deg),
                 ascent_speed_mps=surf_speed,
             )
         else:

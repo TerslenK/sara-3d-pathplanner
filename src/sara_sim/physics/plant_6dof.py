@@ -16,6 +16,7 @@ from numpy.typing import NDArray
 from sara_sim.config.schemas import VehicleConfig
 from sara_sim.core.frames import (
     GRAVITY_MPS2,
+    cross3,
     quat_derivative,
     quat_normalize,
     quat_to_rotation_matrix,
@@ -91,7 +92,7 @@ def hydrostatic_restoring_vector(
     f_b_b = R_b_n.T @ np.array([0.0, 0.0, -buoyancy_n], dtype=np.float64)
 
     f_hs_b = f_g_b + f_b_b
-    m_hs_b = np.cross(r_cg_b_m, f_g_b) + np.cross(r_cb_b_m, f_b_b)
+    m_hs_b = cross3(r_cg_b_m, f_g_b) + cross3(r_cb_b_m, f_b_b)
     return -np.concatenate((f_hs_b, m_hs_b))
 
 
@@ -175,7 +176,18 @@ class Plant6DOF:
         mass_kg, r_cg_b, inertia_o = self.payload.current_mass_properties()
         M_rb = rigid_body_inertia(mass_kg, r_cg_b, inertia_o)
         # Scale added mass smoothly with hull submergence fraction
-        M_a = surf.volume_fraction * self.hydro.added_mass_matrix(env.water_density_kg_m3)
+        M_a = (surf.volume_fraction * self.hydro.added_mass_matrix(env.water_density_kg_m3)).copy()
+        # Near-seabed vertical ground-effect added-mass amplification (preserves M_a SPD & 3-DOF)
+        if self.vehicle.hydrodynamics.enable_seabed_ground_effect and surf.volume_fraction > 0.5:
+            d_max = self.vehicle.geometry.max_diameter_m
+            h_bed = max(0.0, env.water_depth_m - float(state.pos_ned_m[2]) - 0.5 * d_max)
+            if h_bed < 2.5 * d_max:
+                k_ge = 1.0 + 0.35 * math.exp(-2.0 * h_bed / max(d_max, 0.05))
+                s_ge = math.sqrt(k_ge)
+                M_a[2, 2] *= k_ge
+                M_a[4, 4] *= k_ge
+                M_a[2, 4] *= s_ge
+                M_a[4, 2] *= s_ge
         M_total = M_rb + M_a
 
         C_rb = coriolis_matrix_from_inertia(M_rb, nu)
@@ -322,7 +334,7 @@ class Plant6DOF:
                     if b_wl <= 1e-6:
                         continue
                     r_st = np.array([float(xb), 0.0, 0.0], dtype=np.float64)
-                    v_st_b = nu_r[0:3] + np.cross(nu_r[3:6], r_st)
+                    v_st_b = nu_r[0:3] + cross3(nu_r[3:6], r_st)
                     w_ned = float((R_b_n @ v_st_b)[2])  # +downward = entry, -upward = exit
                     if abs(w_ned) < 1e-6:
                         continue
@@ -331,7 +343,7 @@ class Plant6DOF:
                     fz_ned = -rho * (c_lin + c_quad * abs(w_ned)) * w_ned * float(b_wl) * dx
                     f_slam_b = R_b_n.T @ np.array([0.0, 0.0, fz_ned], dtype=np.float64)
                     tau[0:3] += f_slam_b
-                    tau[3:6] += np.cross(r_st, f_slam_b)
+                    tau[3:6] += cross3(r_st, f_slam_b)
 
         # 4. Above-water aerodynamic drag on emerged hull fraction (1 - vol_frac)
         air_frac = 1.0 - vol_frac
@@ -350,7 +362,17 @@ class Plant6DOF:
                 0.5 * rho_air * s_lat * 1.1 * air_frac * float(v_air_b[2]) * abs(float(v_air_b[2]))
             )
 
-        # 5. Physical seabed contact (normal spring-damper + Coulomb friction + pitching moment)
+        # 5. Near-seabed Bernoulli ground-effect squat suction within 1.5 * D of seabed
+        if hydro.enable_seabed_ground_effect and vol_frac > 0.5 and abs(u_r) > 0.1:
+            h_bed = max(0.0, env.water_depth_m - float(state.pos_ned_m[2]) - 0.5 * d_max)
+            if h_bed < 1.5 * d_max:
+                bed_suct = (
+                    0.06 * rho * (u_r * u_r) * a_f * math.exp(-2.2 * h_bed / max(d_max, 0.05))
+                )
+                # Downward toward seabed is +z_ned (preserves Y=K=N=0 symmetry)
+                tau[0:3] += R_b_n.T @ np.array([0.0, 0.0, bed_suct], dtype=np.float64)
+
+        # 6. Physical seabed contact (normal spring-damper + Coulomb friction + pitching moment)
         if hydro.enable_seabed_contact:
             z_bed = env.water_depth_m
             n_st = max(1, len(surf.station_x_b_m))
@@ -364,7 +386,7 @@ class Plant6DOF:
                 if pen <= 0.0:
                     continue
                 r_pt_b = np.array([float(xb), 0.0, float(rad)], dtype=np.float64)
-                v_pt_n = R_b_n @ (state.vel_body_mps + np.cross(state.omega_body_rad_s, r_pt_b))
+                v_pt_n = R_b_n @ (state.vel_body_mps + cross3(state.omega_body_rad_s, r_pt_b))
                 fn_up = max(0.0, k_st * pen + c_st * float(v_pt_n[2]))
                 if fn_up <= 0.0:
                     continue
@@ -377,7 +399,7 @@ class Plant6DOF:
                 )
                 f_bed_b = R_b_n.T @ f_bed_n
                 tau[0:3] += f_bed_b
-                tau[3:6] += np.cross(r_pt_b, f_bed_b)
+                tau[3:6] += cross3(r_pt_b, f_bed_b)
 
         return tau
 
@@ -404,7 +426,7 @@ class Plant6DOF:
         # Account for current body-frame rate dv_c^b/dt = -omega x v_c^b in M_A * nu_r_dot
         v_fluid_b = R_b_n.T @ env.total_fluid_vel_ned_mps
         nu_c_dot_corr = np.zeros(6, dtype=np.float64)
-        nu_c_dot_corr[0:3] = np.cross(state.omega_body_rad_s, v_fluid_b)
+        nu_c_dot_corr[0:3] = cross3(state.omega_body_rad_s, v_fluid_b)
 
         rhs = (
             mats.tau_act

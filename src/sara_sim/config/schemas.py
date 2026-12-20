@@ -140,6 +140,10 @@ class HydrodynamicsConfig(BaseModel):
         default=True,
         description="Enforce solid seabed contact normal force and bottom sliding friction.",
     )
+    enable_seabed_ground_effect: bool = Field(
+        default=True,
+        description="Include near-bottom vertical added-mass amplification and squat suction.",
+    )
     added_mass_scale: float = Field(gt=0.0, default=1.0)
     drag_scale: float = Field(gt=0.0, default=1.0)
     csv_cfd_table_path: str | None = Field(
@@ -174,6 +178,11 @@ class PropulsionConfig(BaseModel):
         le=0.5,
         default=0.22,
         description="Fraction of propeller axial induced inflow seen by upstream tail fins.",
+    )
+    max_shaft_power_w: float = Field(
+        gt=0.0,
+        default=260.0,
+        description="ESC/motor peak mechanical shaft power ceiling [W] preventing bollard spikes.",
     )
 
 
@@ -211,6 +220,42 @@ class PayloadConfig(BaseModel):
     rocket_launch_stroke_s: float = Field(gt=0.0, default=0.08)
     rocket_air_drag_coeff: float = Field(ge=0.0, default=0.45)
     rocket_air_density_kg_m3: float = Field(gt=0.0, default=1.225)
+    rocket_tube_friction_n: float = Field(
+        ge=0.0,
+        default=1.5,
+        description="Launch tube guide-rail sliding friction force [N].",
+    )
+    rocket_tipoff_rate_scale: float = Field(
+        ge=0.0,
+        le=3.0,
+        default=1.0,
+        description="Coupling scale of SARA angular rates onto rocket tip-off at rail exit.",
+    )
+    rocket_cl_alpha_per_rad: float = Field(
+        ge=0.0,
+        default=1.6,
+        description="Fin-stabilized model rocket normal-force slope C_N_alpha [1/rad].",
+    )
+    rocket_cm_alpha_per_rad: float = Field(
+        ge=0.0,
+        default=0.55,
+        description="Static weathercocking stability derivative C_m_alpha [1/rad] (>0 stable).",
+    )
+    rocket_cm_q_per_rad: float = Field(
+        ge=0.0,
+        default=12.0,
+        description="Aerodynamic pitch/yaw rate damping coefficient C_mq [1/rad].",
+    )
+    rocket_inertia_transverse_kg_m2: float = Field(
+        gt=0.0,
+        default=0.0035,
+        description="Rocket transverse pitch/yaw moment of inertia I_yy = I_zz [kg*m^2].",
+    )
+    rocket_inertia_axial_kg_m2: float = Field(
+        gt=0.0,
+        default=0.00022,
+        description="Rocket axial roll moment of inertia I_xx [kg*m^2].",
+    )
 
 
 class VehicleLimitsConfig(BaseModel):
@@ -399,6 +444,136 @@ class T2RulesConfig(BaseModel):
     rocket_flight_distance_m: list[ScoringBand]
 
 
+class Z1ARulesConfig(BaseModel):
+    max_points: int = 100
+    pass_threshold_solo_points: int = 75
+    pass_threshold_chained_points: int = 50
+    max_duration_solo_s: float = 150.0
+    target_dive_depth_m: float = 4.0
+    target_return_depth_m: float = 2.0
+    finish_zone_x_m: float = 30.0
+    negative_buoyancy_penalty_pts: int = 5
+    dive_abs_diff_bands_continuous_m: list[ScoringBand] = Field(
+        default_factory=lambda: [
+            ScoringBand(ranges=[(0.0, 0.75)], points=30),
+            ScoringBand(ranges=[(0.75, 1.25)], points=20),
+            ScoringBand(ranges=[(1.25, 1.75)], points=15),
+        ]
+    )
+    dive_abs_diff_bands_literal_m: list[ScoringBand] = Field(
+        default_factory=lambda: [
+            ScoringBand(ranges=[(0.25, 0.75)], points=30),
+            ScoringBand(ranges=[(0.75, 1.25)], points=20),
+            ScoringBand(ranges=[(1.25, 1.75)], points=15),
+        ]
+    )
+    return_depth_abs_diff_bands_m: list[ScoringBand] = Field(
+        default_factory=lambda: [
+            ScoringBand(ranges=[(0.0, 0.5)], points=30),
+            ScoringBand(ranges=[(0.5, 1.0)], points=20),
+            ScoringBand(ranges=[(1.0, 1.5)], points=15),
+        ]
+    )
+    finish_x_bands_m: list[ScoringBand] = Field(
+        default_factory=lambda: [
+            ScoringBand(ranges=[(25.0, 35.0)], points=25),
+            ScoringBand(ranges=[(15.0, 25.0)], points=20),
+            ScoringBand(ranges=[(10.0, 20.0)], points=15),
+        ]
+    )
+
+
+class Z1BRulesConfig(BaseModel):
+    max_points: int = 200
+    pass_threshold_solo_points: int = 150
+    pass_threshold_chained_points: int = 100
+    max_duration_solo_s: float = 180.0
+    max_duration_chained_s: float = 300.0
+    entry_x_m: float = 30.0
+    buoy1_xy_m: tuple[float, float] = (40.0, 0.0)
+    buoy2_xy_m: tuple[float, float] = (50.0, 0.0)
+    forward_boundary_x_m: float = 70.0
+    target_depth_m: float = 2.0
+    finish_zone_x_m: float = 20.0
+    route_dev_full_max_m: float = 2.0
+    route_dev_partial_max_m: float = 6.0
+    loop_diam_full_max_m: float = 12.0
+    loop_diam_partial_max_m: float = 20.0
+    depth_full_max_err_m: float = 0.5
+    depth_partial_max_err_m: float = 1.5
+    finish_x_bands_m: list[ScoringBand] = Field(
+        default_factory=lambda: [
+            ScoringBand(ranges=[(17.0, 23.0)], points=20),
+            ScoringBand(ranges=[(11.0, 17.0)], points=15),
+            ScoringBand(ranges=[(5.0, 11.0)], points=10),
+        ]
+    )
+
+
+class Z2RulesConfig(BaseModel):
+    max_points: int = 300
+    pass_threshold_points: int = 150
+    max_duration_s: float = 180.0
+    dive_start_x_m: float = 30.0
+    target_dive_depth_m: float = 5.0
+    hard_max_depth_m: float = 6.0
+    target_pitch_deg: float = 45.0
+    target_square_center_xy_m: tuple[float, float] = (46.0, 0.0)
+    target_square_full_side_m: float = 4.0
+    target_square_partial1_side_m: float = 6.0
+    target_square_partial2_side_m: float = 8.0
+    smooth_surface_roll_full_deg: float = 12.0
+    smooth_surface_roll_partial_deg: float = 25.0
+    approach_depth_bands_m: list[ScoringBand] = Field(
+        default_factory=lambda: [
+            ScoringBand(ranges=[(0.0, 0.5)], points=30),
+            ScoringBand(ranges=[(0.5, 1.5)], points=20),
+            ScoringBand(ranges=[(1.5, 2.5)], points=15),
+        ]
+    )
+    dive_abs_diff_bands_m: list[ScoringBand] = Field(
+        default_factory=lambda: [
+            ScoringBand(ranges=[(0.0, 0.5)], points=40),
+            ScoringBand(ranges=[(0.5, 1.0)], points=30),
+            ScoringBand(ranges=[(1.0, 1.5)], points=20),
+        ]
+    )
+    surfacing_pitch_bands_literal_deg: list[ScoringBand] = Field(
+        default_factory=lambda: [
+            ScoringBand(ranges=[(40.0, 50.0)], points=40),
+            ScoringBand(ranges=[(20.0, 40.0)], points=30),
+            ScoringBand(ranges=[(10.0, 30.0)], points=20),
+        ]
+    )
+    surfacing_pitch_bands_continuous_deg: list[ScoringBand] = Field(
+        default_factory=lambda: [
+            ScoringBand(ranges=[(40.0, 50.0)], points=40),
+            ScoringBand(ranges=[(20.0, 40.0), (50.0, 56.0)], points=30),
+            ScoringBand(ranges=[(10.0, 30.0), (56.0, 62.0)], points=20),
+        ]
+    )
+    hatch_full_points: int = 20
+    hatch_partial_points: int = 15
+    hatch_obstructed_points: int = 10
+    separation_clean_points: int = 20
+    separation_partial_points: int = 15
+    separation_obstructed_points: int = 10
+    rocket_flight_bands_literal_m: list[ScoringBand] = Field(
+        default_factory=lambda: [
+            ScoringBand(ranges=[(10.0, 15.0)], points=35),
+            ScoringBand(ranges=[(0.0, 10.0)], points=20),
+            ScoringBand(ranges=[(0.0, 5.0)], points=15),
+        ]
+    )
+    rocket_flight_bands_continuous_m: list[ScoringBand] = Field(
+        default_factory=lambda: [
+            ScoringBand(ranges=[(10.0, 15.0)], points=35),
+            ScoringBand(ranges=[(0.0, 10.0), (15.0, 20.0)], points=20),
+            ScoringBand(ranges=[(0.0, 5.0)], points=15),
+        ]
+    )
+
+
 class CompetitionRulesConfig(BaseModel):
     schema_version: str = "1.0.0"
     preset_id: str
@@ -406,18 +581,38 @@ class CompetitionRulesConfig(BaseModel):
     strict_literal_table: bool = Field(
         default=False,
         description=(
-            "When True, enforce literal PDF Table 6.3/6.4 intervals (including table gaps "
-            "and asymmetric bounds for T1.1/T2.1, T1.3, T1.5, T2.2, T2.5). When False, apply "
-            "continuous engineering band extensions."
+            "When True, enforce literal PDF Table 6.3-6.7 intervals (including table gaps "
+            "and asymmetric bounds). When False, apply continuous engineering band extensions."
         ),
     )
     arena: ArenaBoundsConfig
     common_start: CommonStartRulesConfig
     time_bands_temel: list[TimeBand]
+    time_bands_z1a: list[TimeBand] = Field(
+        default_factory=lambda: [
+            TimeBand(max_time_s=45.0, points=25),
+            TimeBand(max_time_s=60.0, points=20),
+            TimeBand(max_time_s=90.0, points=15),
+            TimeBand(max_time_s=120.0, points=10),
+            TimeBand(max_time_s=150.0, points=5),
+        ]
+    )
+    time_bands_z1_chained: list[TimeBand] = Field(
+        default_factory=lambda: [
+            TimeBand(max_time_s=180.0, points=25),
+            TimeBand(max_time_s=210.0, points=20),
+            TimeBand(max_time_s=240.0, points=15),
+            TimeBand(max_time_s=270.0, points=10),
+            TimeBand(max_time_s=300.0, points=5),
+        ]
+    )
     t1: T1RulesConfig
     t2: T2RulesConfig
+    z1a: Z1ARulesConfig = Field(default_factory=Z1ARulesConfig)
+    z1b: Z1BRulesConfig = Field(default_factory=Z1BRulesConfig)
+    z2: Z2RulesConfig = Field(default_factory=Z2RulesConfig)
     extensions: dict[str, Any] = Field(
-        default_factory=dict, description="Reserved extension map for Zorlu Z1-A / Z1-B / Z2 rules."
+        default_factory=dict, description="Reserved extension map for venue-specific overrides."
     )
 
 
@@ -441,10 +636,42 @@ class EnvironmentConfig(BaseModel):
     gust_sigma_ned_mps: tuple[float, float, float] = (0.05, 0.05, 0.01)
     gust_time_constant_s: float = Field(default=10.0, gt=0.1)
     enable_waves: bool = False
+    wave_model: Literal["airy", "jonswap"] = Field(
+        default="airy",
+        description="Regular monochromatic Airy wave or multi-directional JONSWAP sea spectrum.",
+    )
     wave_amplitude_m: float = Field(default=0.15, ge=0.0)
     wave_period_s: float = Field(default=4.5, gt=0.5)
     wave_direction_deg: float = Field(default=0.0)
     wave_phase_rad: float = Field(default=0.0)
+    significant_wave_height_m: float = Field(
+        default=0.25,
+        ge=0.0,
+        description="JONSWAP significant wave height H_s = 4 * sigma_zeta [m].",
+    )
+    peak_period_s: float = Field(
+        default=4.5,
+        gt=0.5,
+        description="JONSWAP spectral peak period T_p [s].",
+    )
+    jonswap_gamma: float = Field(
+        default=3.3,
+        ge=1.0,
+        le=7.0,
+        description="JONSWAP peak enhancement factor gamma (3.3 = standard North Sea / Marmara).",
+    )
+    wave_components: int = Field(
+        default=12,
+        ge=1,
+        le=64,
+        description="Number of discrete wave components in JONSWAP superposition.",
+    )
+    wave_directional_spread_deg: float = Field(
+        default=25.0,
+        ge=0.0,
+        le=85.0,
+        description="Directional spreading half-width around wave_direction_deg [deg].",
+    )
     water_depth_m: float = Field(default=8.0, gt=0.5)
     wind_ned_mps: tuple[float, float, float] = Field(
         default=(0.0, 0.0, 0.0),
@@ -517,7 +744,7 @@ class MissionSafetyLimitsConfig(BaseModel):
 class MissionConfig(BaseModel):
     schema_version: str = "1.0.0"
     mission_id: str
-    mission_type: Literal["T1", "T2", "Z1-A", "Z1-B", "Z2", "CUSTOM"]
+    mission_type: Literal["T1", "T2", "Z1-A", "Z1-B", "Z1", "Z2", "CUSTOM"]
     description: str = ""
     arena_preset: str = "teknofest_2027_sea"
     vehicle_config: str = "configs/vehicles/default_sara.yaml"

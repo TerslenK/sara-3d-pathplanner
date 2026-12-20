@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "preset_id": "teknofest_2027_sea",
-  "description": "TEKNOFEST 2027 Su Alti Roket Yarismasi - Temel Gorev (T1 & T2) sea competition preset.",
+  "description": "TEKNOFEST 2027 Su Alti Roket Yarismasi - Temel (T1/T2) & Zorlu (Z1-A/Z1-B/Z1/Z2) sea preset.",
   "strict_literal_table": false,
   "arena": {
     "x_min_m": 0.0,
@@ -35,6 +35,20 @@
     { "max_time_s": 120.0, "points": 15 },
     { "max_time_s": 150.0, "points": 10 },
     { "max_time_s": 180.0, "points": 5 }
+  ],
+  "time_bands_z1a": [
+    { "max_time_s": 45.0, "points": 25 },
+    { "max_time_s": 60.0, "points": 20 },
+    { "max_time_s": 90.0, "points": 15 },
+    { "max_time_s": 120.0, "points": 10 },
+    { "max_time_s": 150.0, "points": 5 }
+  ],
+  "time_bands_z1_chained": [
+    { "max_time_s": 180.0, "points": 25 },
+    { "max_time_s": 210.0, "points": 20 },
+    { "max_time_s": 240.0, "points": 15 },
+    { "max_time_s": 270.0, "points": 10 },
+    { "max_time_s": 300.0, "points": 5 }
   ],
   "t1": {
     "max_points": 300,
@@ -135,6 +149,50 @@
       { "ranges": [[7.5, 12.5], [12.5, 17.5]], "points": 20 },
       { "ranges": [[5.0, 10.0], [15.0, 20.0]], "points": 15 }
     ]
+  },
+  "z1a": {
+    "max_points": 100,
+    "pass_threshold_solo_points": 75,
+    "pass_threshold_chained_points": 50,
+    "max_duration_solo_s": 150.0,
+    "target_dive_depth_m": 4.0,
+    "target_return_depth_m": 2.0,
+    "finish_zone_x_m": 30.0,
+    "negative_buoyancy_penalty_pts": 5
+  },
+  "z1b": {
+    "max_points": 200,
+    "pass_threshold_solo_points": 150,
+    "pass_threshold_chained_points": 100,
+    "max_duration_solo_s": 180.0,
+    "max_duration_chained_s": 300.0,
+    "entry_x_m": 30.0,
+    "buoy1_xy_m": [40.0, 0.0],
+    "buoy2_xy_m": [50.0, 0.0],
+    "forward_boundary_x_m": 70.0,
+    "target_depth_m": 2.0,
+    "finish_zone_x_m": 20.0,
+    "route_dev_full_max_m": 2.0,
+    "route_dev_partial_max_m": 6.0,
+    "loop_diam_full_max_m": 12.0,
+    "loop_diam_partial_max_m": 20.0,
+    "depth_full_max_err_m": 0.5,
+    "depth_partial_max_err_m": 1.5
+  },
+  "z2": {
+    "max_points": 300,
+    "pass_threshold_points": 150,
+    "max_duration_s": 180.0,
+    "dive_start_x_m": 30.0,
+    "target_dive_depth_m": 5.0,
+    "hard_max_depth_m": 6.0,
+    "target_pitch_deg": 45.0,
+    "target_square_center_xy_m": [46.0, 0.0],
+    "target_square_full_side_m": 4.0,
+    "target_square_partial1_side_m": 6.0,
+    "target_square_partial2_side_m": 8.0,
+    "smooth_surface_roll_full_deg": 12.0,
+    "smooth_surface_roll_partial_deg": 25.0
   },
   "extensions": {}
 }

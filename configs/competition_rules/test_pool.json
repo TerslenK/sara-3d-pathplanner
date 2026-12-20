@@ -136,5 +136,41 @@
       { "ranges": [[5.0, 10.0], [15.0, 20.0]], "points": 15 }
     ]
   },
+  "z1a": {
+    "max_points": 100,
+    "pass_threshold_solo_points": 75,
+    "pass_threshold_chained_points": 50,
+    "max_duration_solo_s": 150.0,
+    "target_dive_depth_m": 3.2,
+    "target_return_depth_m": 2.0,
+    "finish_zone_x_m": 30.0,
+    "negative_buoyancy_penalty_pts": 5
+  },
+  "z1b": {
+    "max_points": 200,
+    "pass_threshold_solo_points": 150,
+    "pass_threshold_chained_points": 100,
+    "max_duration_solo_s": 180.0,
+    "max_duration_chained_s": 300.0,
+    "entry_x_m": 25.0,
+    "buoy1_xy_m": [32.0, 0.0],
+    "buoy2_xy_m": [42.0, 0.0],
+    "forward_boundary_x_m": 50.0,
+    "target_depth_m": 2.0,
+    "finish_zone_x_m": 15.0
+  },
+  "z2": {
+    "max_points": 300,
+    "pass_threshold_points": 150,
+    "max_duration_s": 180.0,
+    "dive_start_x_m": 25.0,
+    "target_dive_depth_m": 3.5,
+    "hard_max_depth_m": 4.0,
+    "target_pitch_deg": 45.0,
+    "target_square_center_xy_m": [38.0, 0.0],
+    "target_square_full_side_m": 4.0,
+    "target_square_partial1_side_m": 6.0,
+    "target_square_partial2_side_m": 8.0
+  },
   "extensions": {}
 }

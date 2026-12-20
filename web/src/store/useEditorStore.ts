@@ -3,6 +3,8 @@ import { saraApi } from "../api/client";
 import type {
   CameraPreset,
   CompetitionRulesConfig,
+  E2AnalyticsResponse,
+  E5AnalyticsResponse,
   EventMarker,
   FinLayout,
   GizmoTarget,
@@ -14,11 +16,25 @@ import type {
   TelemetryFrame,
   TurnDirection,
   VehicleConfig,
+  VehicleOverrides,
+  WaveModel,
   Waypoint3D
 } from "../types/sara";
 
 export type UiMode = "basic" | "advanced";
 export type GizmoMode = "translate" | "rotate";
+
+const MAX_UNDO_STEPS = 50;
+
+function cloneMission(m: MissionConfig): MissionConfig {
+  return JSON.parse(JSON.stringify(m)) as MissionConfig;
+}
+
+function pushHistory(past: MissionConfig[], current: MissionConfig | null): MissionConfig[] {
+  if (!current) return past;
+  const next = [...past, cloneMission(current)];
+  return next.length > MAX_UNDO_STEPS ? next.slice(next.length - MAX_UNDO_STEPS) : next;
+}
 
 interface EditorState {
   loading: boolean;
@@ -30,12 +46,17 @@ interface EditorState {
   uiMode: UiMode;
   inspectorOpen: boolean;
   chartsOpen: boolean;
+  analyticsOpen: boolean;
   lockedWaypoints: Record<number, boolean>;
 
   presets: PresetsResponse | null;
   rules: CompetitionRulesConfig | null;
   vehicle: VehicleConfig | null;
+  vehicleOverrides: VehicleOverrides;
+  savingVehicle: boolean;
   mission: MissionConfig | null;
+  missionPast: MissionConfig[];
+  missionFuture: MissionConfig[];
   splineEval: SplineEvaluateResponse | null;
 
   selectedWpIndex: number | null;
@@ -51,6 +72,10 @@ interface EditorState {
   currentX: number;
   currentY: number;
   enableWaves: boolean;
+  waveModel: WaveModel;
+  significantWaveHeightM: number;
+  windX: number;
+  windY: number;
   seed: number;
 
   // Simulation result & playback
@@ -59,6 +84,12 @@ interface EditorState {
   frameIndex: number;
   playing: boolean;
   playbackSpeed: number;
+
+  // In-GUI E2 / E5 Analytics state
+  e2Loading: boolean;
+  e5Loading: boolean;
+  e2Data: E2AnalyticsResponse | null;
+  e5Data: E5AnalyticsResponse | null;
 
   // Phase 2.1 multi-track overlay & imported real CSV log
   realLog: ImportedLogResponse | null;
@@ -82,17 +113,37 @@ interface EditorState {
   addEventMarker: () => void;
   deleteEventMarker: (index: number) => void;
   mirrorTurnDirection: (dir: TurnDirection) => Promise<void>;
+  undo: () => void;
+  redo: () => void;
   refreshSpline: () => Promise<void>;
   saveCurrentMission: () => Promise<void>;
+
+  setVehicleOverride: <K extends keyof VehicleOverrides>(key: K, val: VehicleOverrides[K]) => void;
+  resetVehicleOverrides: () => void;
+  saveVehicleDesign: () => Promise<void>;
 
   setSelectedWp: (idx: number | null, target?: GizmoTarget) => void;
   setGizmoMode: (mode: GizmoMode) => void;
   setUiMode: (mode: UiMode) => void;
   setInspectorOpen: (open: boolean) => void;
   setChartsOpen: (open: boolean) => void;
+  setAnalyticsOpen: (open: boolean) => void;
   toggleWaypointLock: (idx: number) => void;
   setCameraPreset: (preset: CameraPreset) => void;
-  setSimParam: <K extends "finLayout" | "perfectState" | "strictLiteralTable" | "currentX" | "currentY" | "enableWaves" | "seed">(
+  setSimParam: <
+    K extends
+      | "finLayout"
+      | "perfectState"
+      | "strictLiteralTable"
+      | "currentX"
+      | "currentY"
+      | "enableWaves"
+      | "waveModel"
+      | "significantWaveHeightM"
+      | "windX"
+      | "windY"
+      | "seed"
+  >(
     key: K,
     val: EditorState[K]
   ) => void;
@@ -110,6 +161,8 @@ interface EditorState {
   runSimulation: () => Promise<void>;
   startLiveSimulation: () => void;
   stopLiveSimulation: () => void;
+  runE2Analytics: () => Promise<void>;
+  runE5Analytics: (parameters?: Record<string, [number, number]>) => Promise<void>;
   setFrameIndex: (idx: number) => void;
   setPlaying: (playing: boolean) => void;
   setPlaybackSpeed: (speed: number) => void;
@@ -126,12 +179,17 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   uiMode: "basic",
   inspectorOpen: true,
   chartsOpen: false,
+  analyticsOpen: false,
   lockedWaypoints: { 0: true },
 
   presets: null,
   rules: null,
   vehicle: null,
+  vehicleOverrides: {},
+  savingVehicle: false,
   mission: null,
+  missionPast: [],
+  missionFuture: [],
   splineEval: null,
 
   selectedWpIndex: 1,
@@ -146,6 +204,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   currentX: 0.0,
   currentY: 0.0,
   enableWaves: false,
+  waveModel: "airy",
+  significantWaveHeightM: 0.25,
+  windX: 0.0,
+  windY: 0.0,
   seed: 42,
 
   simResult: null,
@@ -153,6 +215,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   frameIndex: 0,
   playing: false,
   playbackSpeed: 1.0,
+
+  e2Loading: false,
+  e5Loading: false,
+  e2Data: null,
+  e5Data: null,
 
   realLog: null,
   showPlanned: true,
@@ -187,8 +254,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         loading: false,
         presets,
         mission,
+        missionPast: [],
+        missionFuture: [],
         rules,
         vehicle,
+        vehicleOverrides: {},
         finLayout: vehicle.fins.layout,
         splineEval,
         selectedWpIndex: 1
@@ -208,6 +278,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       const rules = await saraApi.getRules(mission.arena_preset);
       set({
         mission,
+        missionPast: [],
+        missionFuture: [],
         rules,
         selectedWpIndex: 1,
         gizmoTarget: "anchor",
@@ -234,7 +306,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   setMission: (mission: MissionConfig) => {
-    set({ mission, simResult: null, frameIndex: 0, playing: false });
+    set((s) => ({
+      mission,
+      missionPast: pushHistory(s.missionPast, s.mission),
+      missionFuture: [],
+      simResult: null,
+      frameIndex: 0,
+      playing: false
+    }));
     void get().refreshSpline();
   },
 
@@ -242,7 +321,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const m = get().mission;
     if (!m || index < 0 || index >= m.waypoints.length) return;
     const nextWps = m.waypoints.map((wp, i) => (i === index ? { ...wp, ...patch } : wp));
-    set({ mission: { ...m, waypoints: nextWps } });
+    set((s) => ({
+      missionPast: pushHistory(s.missionPast, s.mission),
+      missionFuture: [],
+      mission: { ...m, waypoints: nextWps }
+    }));
     void get().refreshSpline();
   },
 
@@ -273,12 +356,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       const idxNum = Number(k);
       if (v) nextLocks[idxNum > index ? idxNum + 1 : idxNum] = true;
     }
-    set({
+    set((s) => ({
+      missionPast: pushHistory(s.missionPast, s.mission),
+      missionFuture: [],
       mission: { ...m, waypoints: nextWps },
       selectedWpIndex: index + 1,
       gizmoTarget: "anchor",
       lockedWaypoints: nextLocks
-    });
+    }));
     void get().refreshSpline();
   },
 
@@ -292,11 +377,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       if (!v || idxNum === index) continue;
       nextLocks[idxNum > index ? idxNum - 1 : idxNum] = true;
     }
-    set({
+    set((s) => ({
+      missionPast: pushHistory(s.missionPast, s.mission),
+      missionFuture: [],
       mission: { ...m, waypoints: nextWps },
       selectedWpIndex: Math.max(0, Math.min(index, nextWps.length - 1)),
       lockedWaypoints: nextLocks
-    });
+    }));
     void get().refreshSpline();
   },
 
@@ -304,7 +391,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const m = get().mission;
     if (!m) return;
     const next = m.event_markers.map((mk, i) => (i === index ? { ...mk, ...patch } : mk));
-    set({ mission: { ...m, event_markers: next } });
+    set((s) => ({
+      missionPast: pushHistory(s.missionPast, s.mission),
+      missionFuture: [],
+      mission: { ...m, event_markers: next }
+    }));
   },
 
   addEventMarker: () => {
@@ -320,13 +411,21 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       plane_normal_ned: null,
       params: {}
     };
-    set({ mission: { ...m, event_markers: [...m.event_markers, mk] } });
+    set((s) => ({
+      missionPast: pushHistory(s.missionPast, s.mission),
+      missionFuture: [],
+      mission: { ...m, event_markers: [...m.event_markers, mk] }
+    }));
   },
 
   deleteEventMarker: (index: number) => {
     const m = get().mission;
     if (!m) return;
-    set({ mission: { ...m, event_markers: m.event_markers.filter((_, i) => i !== index) } });
+    set((s) => ({
+      missionPast: pushHistory(s.missionPast, s.mission),
+      missionFuture: [],
+      mission: { ...m, event_markers: m.event_markers.filter((_, i) => i !== index) }
+    }));
   },
 
   mirrorTurnDirection: async (dir: TurnDirection) => {
@@ -334,11 +433,55 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     if (!m) return;
     try {
       const mirrored = await saraApi.mirrorMission(m, dir);
-      set({ mission: mirrored, simResult: null, frameIndex: 0, playing: false });
+      set((s) => ({
+        missionPast: pushHistory(s.missionPast, s.mission),
+        missionFuture: [],
+        mission: mirrored,
+        simResult: null,
+        frameIndex: 0,
+        playing: false
+      }));
       await get().refreshSpline();
     } catch (err) {
       set({ error: err instanceof Error ? err.message : String(err) });
     }
+  },
+
+  undo: () => {
+    const { missionPast, missionFuture, mission, selectedWpIndex } = get();
+    if (missionPast.length === 0 || !mission) return;
+    const prev = missionPast[missionPast.length - 1];
+    const nextPast = missionPast.slice(0, -1);
+    const nextFuture = [cloneMission(mission), ...missionFuture].slice(0, MAX_UNDO_STEPS);
+    const safeIdx =
+      selectedWpIndex !== null
+        ? Math.min(selectedWpIndex, Math.max(0, prev.waypoints.length - 1))
+        : null;
+    set({
+      mission: prev,
+      missionPast: nextPast,
+      missionFuture: nextFuture,
+      selectedWpIndex: safeIdx
+    });
+    void get().refreshSpline();
+  },
+
+  redo: () => {
+    const { missionPast, missionFuture, mission, selectedWpIndex } = get();
+    if (missionFuture.length === 0 || !mission) return;
+    const [next, ...restFuture] = missionFuture;
+    const nextPast = pushHistory(missionPast, mission);
+    const safeIdx =
+      selectedWpIndex !== null
+        ? Math.min(selectedWpIndex, Math.max(0, next.waypoints.length - 1))
+        : null;
+    set({
+      mission: next,
+      missionPast: nextPast,
+      missionFuture: restFuture,
+      selectedWpIndex: safeIdx
+    });
+    void get().refreshSpline();
   },
 
   refreshSpline: async () => {
@@ -367,6 +510,33 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
   },
 
+  setVehicleOverride: (key, val) =>
+    set((s) => ({
+      vehicleOverrides: { ...s.vehicleOverrides, [key]: val }
+    })),
+
+  resetVehicleOverrides: () => set({ vehicleOverrides: {} }),
+
+  saveVehicleDesign: async () => {
+    const { vehicle, vehicleOverrides, finLayout } = get();
+    if (!vehicle) return;
+    set({ savingVehicle: true, error: null });
+    try {
+      const res = await saraApi.saveVehicle(vehicle.vehicle_id, vehicleOverrides, finLayout);
+      set({
+        savingVehicle: false,
+        vehicle: res.vehicle,
+        vehicleOverrides: {},
+        finLayout: res.vehicle.fins.layout
+      });
+    } catch (err) {
+      set({
+        savingVehicle: false,
+        error: err instanceof Error ? err.message : String(err)
+      });
+    }
+  },
+
   setSelectedWp: (idx, target = "anchor") =>
     set((s) => ({
       selectedWpIndex: idx,
@@ -385,6 +555,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     })),
   setInspectorOpen: (inspectorOpen) => set({ inspectorOpen }),
   setChartsOpen: (chartsOpen) => set({ chartsOpen }),
+  setAnalyticsOpen: (analyticsOpen) => set({ analyticsOpen }),
   toggleWaypointLock: (idx) =>
     set((s) => ({
       lockedWaypoints: { ...s.lockedWaypoints, [idx]: !s.lockedWaypoints[idx] }
@@ -400,15 +571,21 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set({ simulating: true, error: null, playing: false });
     try {
       const hasCurrent = Math.abs(st.currentX) > 1e-6 || Math.abs(st.currentY) > 1e-6;
+      const hasWind = Math.abs(st.windX) > 1e-6 || Math.abs(st.windY) > 1e-6;
+      const hasOverrides = Object.keys(st.vehicleOverrides).length > 0;
       const result = await saraApi.simulate({
         mission: st.mission,
         vehicle_id: st.vehicle.vehicle_id,
         fin_layout: st.finLayout,
+        vehicle_overrides: hasOverrides ? st.vehicleOverrides : null,
         arena_preset: st.rules.preset_id,
         perfect_state: st.perfectState,
         strict_literal_table: st.strictLiteralTable,
         current_ned_mps: hasCurrent ? [st.currentX, st.currentY, 0.0] : null,
         enable_waves: st.enableWaves,
+        wave_model: st.waveModel,
+        significant_wave_height_m: st.significantWaveHeightM,
+        wind_ned_mps: hasWind ? [st.windX, st.windY, 0.0] : null,
         seed: st.seed,
         frame_stride: 2
       });
@@ -443,20 +620,33 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       events: [],
       frames: liveFrames
     };
-    set({ liveStreaming: true, liveSocket: ws, simResult: baseResult, frameIndex: 0, playing: false, error: null });
+    set({
+      liveStreaming: true,
+      liveSocket: ws,
+      simResult: baseResult,
+      frameIndex: 0,
+      playing: false,
+      error: null
+    });
 
     ws.onopen = () => {
       const hasCurrent = Math.abs(st.currentX) > 1e-6 || Math.abs(st.currentY) > 1e-6;
+      const hasWind = Math.abs(st.windX) > 1e-6 || Math.abs(st.windY) > 1e-6;
+      const hasOverrides = Object.keys(st.vehicleOverrides).length > 0;
       ws.send(
         JSON.stringify({
           mission: st.mission,
           vehicle_id: st.vehicle!.vehicle_id,
           fin_layout: st.finLayout,
+          vehicle_overrides: hasOverrides ? st.vehicleOverrides : null,
           arena_preset: st.rules!.preset_id,
           perfect_state: st.perfectState,
           strict_literal_table: st.strictLiteralTable,
           current_ned_mps: hasCurrent ? [st.currentX, st.currentY, 0.0] : null,
           enable_waves: st.enableWaves,
+          wave_model: st.waveModel,
+          significant_wave_height_m: st.significantWaveHeightM,
+          wind_ned_mps: hasWind ? [st.windX, st.windY, 0.0] : null,
           seed: st.seed,
           frame_stride: 3,
           step_delay_ms: 15
@@ -498,6 +688,46 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       ws.close();
     }
     set({ liveStreaming: false, liveSocket: null });
+  },
+
+  runE2Analytics: async () => {
+    const st = get();
+    if (!st.vehicle || !st.rules) return;
+    set({ e2Loading: true, error: null });
+    try {
+      const hasOverrides = Object.keys(st.vehicleOverrides).length > 0;
+      const data = await saraApi.runE2Analytics({
+        vehicle_id: st.vehicle.vehicle_id,
+        fin_layout: st.finLayout,
+        vehicle_overrides: hasOverrides ? st.vehicleOverrides : null,
+        water_density_kg_m3: st.rules.arena.water_density_kg_m3
+      });
+      set({ e2Loading: false, e2Data: data });
+    } catch (err) {
+      set({ e2Loading: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  },
+
+  runE5Analytics: async (parameters) => {
+    const st = get();
+    if (!st.mission || !st.vehicle || !st.rules) return;
+    set({ e5Loading: true, error: null });
+    try {
+      const hasOverrides = Object.keys(st.vehicleOverrides).length > 0;
+      const data = await saraApi.runE5Analytics({
+        mission: st.mission,
+        vehicle_id: st.vehicle.vehicle_id,
+        fin_layout: st.finLayout,
+        vehicle_overrides: hasOverrides ? st.vehicleOverrides : null,
+        arena_preset: st.rules.preset_id,
+        perfect_state: st.perfectState,
+        parameters,
+        seed: st.seed
+      });
+      set({ e5Loading: false, e5Data: data });
+    } catch (err) {
+      set({ e5Loading: false, error: err instanceof Error ? err.message : String(err) });
+    }
   },
 
   setFrameIndex: (idx) => set({ frameIndex: idx }),

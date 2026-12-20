@@ -1,4 +1,4 @@
-"""Multi-rate SIL simulation runner and TEKNOFEST 2027 T1/T2 competition rule evaluator."""
+"""Multi-rate SIL simulation runner and TEKNOFEST 2027 Temel & Zorlu rule evaluator."""
 
 from sara_sim.simulation.rules_evaluator import (
     CriterionScore,
@@ -6,6 +6,10 @@ from sara_sim.simulation.rules_evaluator import (
     evaluate_mission,
     evaluate_t1,
     evaluate_t2,
+    evaluate_z1_chained,
+    evaluate_z1a,
+    evaluate_z1b,
+    evaluate_z2,
 )
 from sara_sim.simulation.runner import SimulationResult, SimulationRunner
 
@@ -17,4 +21,8 @@ __all__ = [
     "evaluate_mission",
     "evaluate_t1",
     "evaluate_t2",
+    "evaluate_z1_chained",
+    "evaluate_z1a",
+    "evaluate_z1b",
+    "evaluate_z2",
 ]

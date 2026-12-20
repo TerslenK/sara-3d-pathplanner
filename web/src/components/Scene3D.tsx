@@ -12,7 +12,14 @@ import {
   unitTangentNedFromDeg
 } from "../math/frames";
 import { useEditorStore } from "../store/useEditorStore";
-import type { ArenaBounds, FinLayout, TelemetryFrame, Waypoint3D } from "../types/sara";
+import type {
+  ArenaBounds,
+  CompetitionRulesConfig,
+  FinLayout,
+  TelemetryFrame,
+  WaveModel,
+  Waypoint3D
+} from "../types/sara";
 import { extractSplashEvents, HydroParticles, type SplashEvent } from "./HydroEffects";
 import { WaterAndGrid } from "./WaterAndGrid";
 
@@ -63,22 +70,76 @@ function CameraRig({
   );
 }
 
-/** 3D competition sea/pool volume with realistic water, calibrated NED grid & T1/T2 overlays. */
+/** Floating moored competition buoy for Zorlu Z1-B / Z1 figure-8 maneuvers. */
+function CompetitionBuoy({
+  x,
+  y,
+  seabedDepth,
+  label
+}: {
+  x: number;
+  y: number;
+  seabedDepth: number;
+  label: string;
+}) {
+  return (
+    <group>
+      {/* Mooring cable from seabed anchor to surface float */}
+      <Line
+        points={[nedToThreeVec(x, y, 0), nedToThreeVec(x, y, seabedDepth)]}
+        color="#fbbf24"
+        transparent
+        opacity={0.55}
+        lineWidth={1.6}
+      />
+      {/* Seabed anchor block */}
+      <mesh position={nedToThreeVec(x, y, seabedDepth - 0.15)}>
+        <boxGeometry args={[0.5, 0.3, 0.5]} />
+        <meshStandardMaterial color="#475569" roughness={0.8} />
+      </mesh>
+      {/* Surface high-vis buoy body */}
+      <mesh position={nedToThreeVec(x, y, -0.18)}>
+        <sphereGeometry args={[0.42, 16, 16]} />
+        <meshStandardMaterial color="#f97316" emissive="#7c2d12" roughness={0.3} />
+      </mesh>
+      {/* White reflective equatorial band */}
+      <mesh position={nedToThreeVec(x, y, -0.18)} rotation={[Math.PI / 2, 0, 0]}>
+        <torusGeometry args={[0.43, 0.05, 8, 20]} />
+        <meshStandardMaterial color="#f8fafc" />
+      </mesh>
+      {/* Underwater 2 m cruise-depth clearance ring */}
+      <mesh position={nedToThreeVec(x, y, 2.0)} rotation={[-Math.PI / 2, 0, 0]}>
+        <ringGeometry args={[0.55, 0.72, 24]} />
+        <meshBasicMaterial color="#fbbf24" transparent opacity={0.65} side={THREE.DoubleSide} />
+      </mesh>
+      <Text position={nedToThreeVec(x, y, -0.95)} fontSize={0.55} color="#fde68a">
+        {label}
+      </Text>
+    </group>
+  );
+}
+
+/** 3D competition sea/pool volume with realistic water, calibrated NED grid & Temel/Zorlu overlays. */
 function CompetitionArena({
-  arena,
+  rules,
   missionType,
   showOverlays,
   enableWaves,
+  waveModel,
+  significantWaveHeightM,
   activeFrame,
   splashes
 }: {
-  arena: ArenaBounds;
+  rules: CompetitionRulesConfig;
   missionType: string;
   showOverlays: boolean;
   enableWaves: boolean;
+  waveModel: WaveModel;
+  significantWaveHeightM: number;
   activeFrame: TelemetryFrame | null;
   splashes: SplashEvent[];
 }) {
+  const arena = rules.arena;
   const widY = arena.y_max_m - arena.y_min_m;
   const depth = arena.seabed_depth_m;
   const midY = 0.5 * (arena.y_min_m + arena.y_max_m);
@@ -89,12 +150,24 @@ function CompetitionArena({
   const y0 = arena.y_min_m;
   const y1 = arena.y_max_m;
 
+  const showZ1A = missionType === "Z1-A" || missionType === "Z1";
+  const showZ1B = missionType === "Z1-B" || missionType === "Z1";
+  const b1 = rules.z1b?.buoy1_xy_m ?? [40, 0];
+  const b2 = rules.z1b?.buoy2_xy_m ?? [50, 0];
+  const z2Center = rules.z2?.target_square_center_xy_m ?? [46, 0];
+  const z2HardMax = rules.z2?.hard_max_depth_m ?? 6.0;
+  const z2Full = rules.z2?.target_square_full_side_m ?? 4.0;
+  const z2P1 = rules.z2?.target_square_partial1_side_m ?? 6.0;
+  const z2P2 = rules.z2?.target_square_partial2_side_m ?? 8.0;
+
   return (
     <group>
       {/* Realistic Fresnel animated water surface, dynamic Kelvin wake, breach splash rings & NED grid */}
       <WaterAndGrid
         arena={arena}
         enableWaves={enableWaves}
+        waveModel={waveModel}
+        significantWaveHeightM={significantWaveHeightM}
         activeFrame={activeFrame}
         splashes={splashes}
       />
@@ -202,6 +275,152 @@ function CompetitionArena({
                 color="#f97316"
                 lineWidth={1.8}
               />
+            </>
+          )}
+
+          {/* Z1-A / Z1 overlays: 4 m target dive plane & 30 m return-to-2 m gate */}
+          {showZ1A && (
+            <>
+              <mesh position={nedToThreeVec(21, 0, 4.0)} rotation={[-Math.PI / 2, 0, 0]}>
+                <planeGeometry args={[10.0, 7.0]} />
+                <meshBasicMaterial
+                  color="#a855f7"
+                  transparent
+                  opacity={0.16}
+                  side={THREE.DoubleSide}
+                  depthWrite={false}
+                />
+              </mesh>
+              <Line
+                points={[
+                  nedToThreeVec(16, -3.5, 4.0),
+                  nedToThreeVec(26, -3.5, 4.0),
+                  nedToThreeVec(26, 3.5, 4.0),
+                  nedToThreeVec(16, 3.5, 4.0),
+                  nedToThreeVec(16, -3.5, 4.0)
+                ]}
+                color="#c084fc"
+                lineWidth={1.8}
+              />
+              <Line
+                points={[nedToThreeVec(30, -4, 2.0), nedToThreeVec(30, 4, 2.0)]}
+                color="#10b981"
+                lineWidth={2.5}
+              />
+              {missionType === "Z1-A" && (
+                <mesh position={nedToThreeVec(30, midY, 0.05)} rotation={[-Math.PI / 2, 0, 0]}>
+                  <planeGeometry args={[10.0, widY * 0.65]} />
+                  <meshBasicMaterial
+                    color="#10b981"
+                    transparent
+                    opacity={0.14}
+                    side={THREE.DoubleSide}
+                    depthWrite={false}
+                  />
+                </mesh>
+              )}
+            </>
+          )}
+
+          {/* Z1-B / Z1 overlays: 40 m & 50 m moored buoys, 20 m finish zone & 70 m forward limit */}
+          {showZ1B && (
+            <>
+              <CompetitionBuoy x={b1[0]} y={b1[1]} seabedDepth={depth} label={`B1 (${b1[0]}m)`} />
+              <CompetitionBuoy x={b2[0]} y={b2[1]} seabedDepth={depth} label={`B2 (${b2[0]}m)`} />
+              <mesh position={nedToThreeVec(20, midY, 0.05)} rotation={[-Math.PI / 2, 0, 0]}>
+                <planeGeometry args={[6.0, widY * 0.7]} />
+                <meshBasicMaterial
+                  color="#10b981"
+                  transparent
+                  opacity={0.16}
+                  side={THREE.DoubleSide}
+                  depthWrite={false}
+                />
+              </mesh>
+              <Line
+                points={[
+                  nedToThreeVec(rules.z1b?.forward_boundary_x_m ?? 70, y0, 0),
+                  nedToThreeVec(rules.z1b?.forward_boundary_x_m ?? 70, y1, 0),
+                  nedToThreeVec(rules.z1b?.forward_boundary_x_m ?? 70, y1, depth),
+                  nedToThreeVec(rules.z1b?.forward_boundary_x_m ?? 70, y0, depth),
+                  nedToThreeVec(rules.z1b?.forward_boundary_x_m ?? 70, y0, 0)
+                ]}
+                color="#ef4444"
+                lineWidth={1.6}
+              />
+            </>
+          )}
+
+          {/* Z2 overlays: 5 m target dive box, 6 m HARD MAX danger plane, concentric 4x4/6x6/8x8 m target squares */}
+          {missionType === "Z2" && (
+            <>
+              <Line
+                points={[
+                  nedToThreeVec(33, -4, 5.0),
+                  nedToThreeVec(44, -4, 5.0),
+                  nedToThreeVec(44, 4, 5.0),
+                  nedToThreeVec(33, 4, 5.0),
+                  nedToThreeVec(33, -4, 5.0)
+                ]}
+                color="#a855f7"
+                lineWidth={1.8}
+              />
+              {/* Hard 6.0 m max depth ceiling warning plane (Rule 4.6.2) */}
+              <mesh position={nedToThreeVec(38, 0, z2HardMax)} rotation={[-Math.PI / 2, 0, 0]}>
+                <planeGeometry args={[24.0, 12.0]} />
+                <meshBasicMaterial
+                  color="#ef4444"
+                  transparent
+                  opacity={0.12}
+                  side={THREE.DoubleSide}
+                  depthWrite={false}
+                />
+              </mesh>
+              {/* Concentric surface breach target squares: 8x8 (cyan), 6x6 (amber), 4x4 (emerald) */}
+              {(
+                [
+                  [z2P2, "#38bdf8", 0.08],
+                  [z2P1, "#f59e0b", 0.12],
+                  [z2Full, "#10b981", 0.22]
+                ] as const
+              ).map(([side, color, op], idx) => {
+                const half = side * 0.5;
+                return (
+                  <group key={`z2sq-${idx}`}>
+                    <mesh
+                      position={nedToThreeVec(z2Center[0], z2Center[1], -0.02 - idx * 0.01)}
+                      rotation={[-Math.PI / 2, 0, 0]}
+                    >
+                      <planeGeometry args={[side, side]} />
+                      <meshBasicMaterial
+                        color={color}
+                        transparent
+                        opacity={op}
+                        side={THREE.DoubleSide}
+                        depthWrite={false}
+                      />
+                    </mesh>
+                    <Line
+                      points={[
+                        nedToThreeVec(z2Center[0] - half, z2Center[1] - half, -0.03),
+                        nedToThreeVec(z2Center[0] + half, z2Center[1] - half, -0.03),
+                        nedToThreeVec(z2Center[0] + half, z2Center[1] + half, -0.03),
+                        nedToThreeVec(z2Center[0] - half, z2Center[1] + half, -0.03),
+                        nedToThreeVec(z2Center[0] - half, z2Center[1] - half, -0.03)
+                      ]}
+                      color={color}
+                      lineWidth={idx === 2 ? 2.4 : 1.4}
+                    />
+                  </group>
+                );
+              })}
+              <Text
+                position={nedToThreeVec(z2Center[0], z2Center[1], -0.9)}
+                fontSize={0.58}
+                color="#6ee7b7"
+              >
+                {`4×4m Target (${z2Center[0]}m)`}
+              </Text>
             </>
           )}
         </group>
@@ -727,21 +946,61 @@ function SaraVehicleAndRocket({
         </Html>
       </group>
 
-      {/* Flying / Impacted Model Rocket */}
+      {/* Oriented 6-DOF 3D Model Rocket Mesh (fuselage + ogive nose + 4 stabilizing fins) */}
       {hasRocket && (
-        <mesh
+        <group
           position={nedToThreeVec(
             frame.rocket_pos_x_m!,
             frame.rocket_pos_y_m!,
             frame.rocket_pos_z_m!
           )}
+          quaternion={nedEulerDegToThreeQuaternion(
+            frame.rocket_roll_deg ?? 0,
+            frame.rocket_pitch_deg ?? (frame.rocket_impacted ? -30 : 30),
+            frame.rocket_yaw_deg ?? 0
+          )}
+          scale={[2.4, 2.4, 2.4]}
         >
-          <sphereGeometry args={[0.28, 12, 12]} />
-          <meshStandardMaterial
-            color={frame.rocket_impacted ? "#10b981" : "#ef4444"}
-            emissive={frame.rocket_impacted ? "#065f46" : "#991b1b"}
-          />
-        </mesh>
+          {/* Main 300x60 mm rocket body (+X forward along nose) */}
+          <mesh rotation={[0, 0, Math.PI / 2]}>
+            <cylinderGeometry args={[0.03, 0.03, 0.21, 16]} />
+            <meshStandardMaterial
+              color={frame.rocket_impacted ? "#10b981" : "#f8fafc"}
+              emissive={frame.rocket_impacted ? "#065f46" : "#334155"}
+              roughness={0.3}
+            />
+          </mesh>
+          {/* Red nose cone */}
+          <mesh position={[0.145, 0, 0]} rotation={[0, 0, -Math.PI / 2]}>
+            <coneGeometry args={[0.03, 0.09, 16]} />
+            <meshStandardMaterial
+              color={frame.rocket_impacted ? "#34d399" : "#ef4444"}
+              emissive={frame.rocket_impacted ? "#047857" : "#991b1b"}
+              roughness={0.3}
+            />
+          </mesh>
+          {/* Red tail stripe */}
+          <mesh position={[-0.085, 0, 0]} rotation={[0, 0, Math.PI / 2]}>
+            <cylinderGeometry args={[0.031, 0.031, 0.04, 16]} />
+            <meshStandardMaterial color="#ef4444" roughness={0.35} />
+          </mesh>
+          {/* 4 stabilizing tail fins */}
+          {[0, 90, 180, 270].map((azDeg, idx) => {
+            const azRad = (azDeg * Math.PI) / 180;
+            return (
+              <group
+                key={`rfin-${idx}`}
+                position={[-0.085, Math.cos(azRad) * 0.036, Math.sin(azRad) * 0.036]}
+                rotation={[azRad, 0, 0]}
+              >
+                <mesh>
+                  <boxGeometry args={[0.05, 0.036, 0.005]} />
+                  <meshStandardMaterial color="#ef4444" />
+                </mesh>
+              </group>
+            );
+          })}
+        </group>
       )}
     </group>
   );
@@ -821,6 +1080,8 @@ export function Scene3D() {
   const showPlanned = useEditorStore((s) => s.showPlanned);
   const showOverlays = useEditorStore((s) => s.showOverlays);
   const enableWaves = useEditorStore((s) => s.enableWaves);
+  const waveModel = useEditorStore((s) => s.waveModel);
+  const significantWaveHeightM = useEditorStore((s) => s.significantWaveHeightM);
   const uiMode = useEditorStore((s) => s.uiMode);
   const [dragging, setDragging] = useState(false);
 
@@ -849,10 +1110,12 @@ export function Scene3D() {
 
         <CameraRig dragging={dragging} arena={rules.arena} />
         <CompetitionArena
-          arena={rules.arena}
+          rules={rules}
           missionType={mission.mission_type}
           showOverlays={showOverlays}
           enableWaves={enableWaves}
+          waveModel={waveModel}
+          significantWaveHeightM={significantWaveHeightM}
           activeFrame={activeFrame}
           splashes={splashes}
         />

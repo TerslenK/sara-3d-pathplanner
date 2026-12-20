@@ -22,6 +22,7 @@ class FSMOutput:
     speed_override_mps: float | None
     depth_override_m: float | None
     launch_pitch_deg: float
+    launch_heading_deg: float
     launch_speed_mps: float
     hold_pitch_at_surface: bool
     events: list[EventRecord] = field(default_factory=list)
@@ -60,6 +61,7 @@ class AutonomousFSM:
         self._speed_override_mps: float | None = None
         self._depth_override_m: float | None = None
         self._launch_pitch_deg = 30.0
+        self._launch_heading_deg = 0.0
         self._launch_speed_mps = 2.75
 
     def reset(self, start_active: bool = True) -> None:
@@ -74,6 +76,7 @@ class AutonomousFSM:
         self._speed_override_mps = None
         self._depth_override_m = None
         self._launch_pitch_deg = 30.0
+        self._launch_heading_deg = 0.0
         self._launch_speed_mps = 2.75
 
     def arm(self) -> None:
@@ -229,6 +232,7 @@ class AutonomousFSM:
                 speed_override_mps=0.0,
                 depth_override_m=None,
                 launch_pitch_deg=self._launch_pitch_deg,
+                launch_heading_deg=self._launch_heading_deg,
                 launch_speed_mps=self._launch_speed_mps,
                 hold_pitch_at_surface=False,
                 events=events,
@@ -245,6 +249,7 @@ class AutonomousFSM:
                 speed_override_mps=0.0,
                 depth_override_m=None,
                 launch_pitch_deg=self._launch_pitch_deg,
+                launch_heading_deg=self._launch_heading_deg,
                 launch_speed_mps=self._launch_speed_mps,
                 hold_pitch_at_surface=False,
                 events=events,
@@ -280,6 +285,7 @@ class AutonomousFSM:
                 self._depth_override_m = float(mk.params["depth_m"])
             elif mk.event_type == "START_LAUNCH_ASCENT":
                 self._launch_pitch_deg = float(mk.params.get("target_pitch_deg", 30.0))
+                self._launch_heading_deg = float(mk.params.get("target_heading_deg", 0.0))
                 self._launch_speed_mps = float(mk.params.get("ascent_speed_mps", 2.75))
                 self._depth_override_m = None
                 self.state = FSMState.LAUNCH_ASCENT
@@ -315,7 +321,11 @@ class AutonomousFSM:
         elif self.state == FSMState.PATH_FOLLOW:
             if (
                 path_progress_s_m >= total_path_length_m - 0.35
-                and self.mission.mission_type != "T2"
+                and self.mission.mission_type
+                not in {
+                    "T2",
+                    "Z2",
+                }
             ):
                 self.state = FSMState.COMPLETE
                 events.append(
@@ -406,6 +416,7 @@ class AutonomousFSM:
             speed_override_mps=self._speed_override_mps,
             depth_override_m=self._depth_override_m,
             launch_pitch_deg=self._launch_pitch_deg,
+            launch_heading_deg=self._launch_heading_deg,
             launch_speed_mps=self._launch_speed_mps,
             hold_pitch_at_surface=hold_pitch_surface,
             events=events,

@@ -54,16 +54,41 @@ class MirrorMissionRequest(BaseModel):
     target_direction: Literal["port", "starboard"]
 
 
+class VehicleOverridesDTO(BaseModel):
+    dry_mass_kg: float | None = Field(default=None, gt=1.0, le=25.0)
+    trim_mass_offset_kg: float | None = Field(default=None, ge=-5.0, le=5.0)
+    cg_x_m: float | None = Field(default=None, ge=-0.20, le=0.20)
+    cb_z_m: float | None = Field(default=None, ge=-0.08, le=0.02)
+    length_m: float | None = Field(default=None, gt=0.55, le=1.20)
+    max_diameter_m: float | None = Field(default=None, gt=0.06, le=0.20)
+    displaced_volume_m3: float | None = Field(default=None, gt=0.005, le=0.035)
+    drag_scale: float | None = Field(default=None, gt=0.2, le=3.0)
+    fin_effectiveness_scale: float | None = Field(default=None, gt=0.2, le=3.0)
+    max_rpm: float | None = Field(default=None, gt=500.0, le=5000.0)
+    max_shaft_power_w: float | None = Field(default=None, gt=40.0, le=1500.0)
+    rocket_mass_kg: float | None = Field(default=None, gt=0.05, le=2.5)
+    rocket_exit_speed_mps: float | None = Field(default=None, gt=2.0, le=25.0)
+
+
+class SaveVehicleRequest(BaseModel):
+    vehicle_overrides: VehicleOverridesDTO = Field(default_factory=VehicleOverridesDTO)
+    fin_layout: Literal["X", "+"] | None = None
+
+
 class SimulateRequest(BaseModel):
     mission: MissionConfig
     vehicle_id: str = "default_sara"
     fin_layout: Literal["X", "+"] | None = None
+    vehicle_overrides: VehicleOverridesDTO | None = None
     arena_preset: str | None = None
     sensor_suite_id: str = "default_suite"
     perfect_state: bool = False
     strict_literal_table: bool = False
     current_ned_mps: tuple[float, float, float] | None = None
     enable_waves: bool = False
+    wave_model: Literal["airy", "jonswap"] = "airy"
+    significant_wave_height_m: float = Field(default=0.25, ge=0.0, le=1.5)
+    wind_ned_mps: tuple[float, float, float] | None = None
     seed: int = 42
     run_id: str = "gui_sil_run"
     frame_stride: int = Field(default=2, ge=1, le=10)
@@ -79,6 +104,25 @@ class SimulateResponse(BaseModel):
     evaluation: dict[str, Any] | None
     events: list[dict[str, Any]]
     frames: list[dict[str, Any]]
+
+
+class E2AnalyticsRequest(BaseModel):
+    vehicle_id: str = "default_sara"
+    fin_layout: Literal["X", "+"] | None = None
+    vehicle_overrides: VehicleOverridesDTO | None = None
+    water_density_kg_m3: float = Field(default=1025.0, gt=900.0, lt=1100.0)
+
+
+class E5AnalyticsRequest(BaseModel):
+    mission: MissionConfig
+    vehicle_id: str = "default_sara"
+    fin_layout: Literal["X", "+"] | None = None
+    vehicle_overrides: VehicleOverridesDTO | None = None
+    arena_preset: str | None = None
+    sensor_suite_id: str = "default_suite"
+    perfect_state: bool = True
+    parameters: dict[str, tuple[float, float]] | None = None
+    seed: int = 2027
 
 
 class ImportedLogResponse(BaseModel):
