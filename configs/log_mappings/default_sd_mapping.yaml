@@ -1,0 +1,38 @@
+# Example SD-card firmware CSV column-mapping adapter for TEKNOFEST 3.6 & E6 replay.
+# Maps arbitrary onboard firmware headers + units into SARA's canonical TelemetryRow schema.
+schema_version: "1.0.0"
+adapter_id: "default_sd_mapping"
+delimiter: ","
+comment_prefix: "#"
+columns:
+  time_s:
+    source: "timestamp_ms"
+    scale: 0.001
+  fsm_state: "state"
+  active_fault: "fault_code"
+  meas_depth_m:
+    source: "baro_depth_mm"
+    unit_convert: "mm_to_m"
+  meas_roll_deg:
+    source: "imu_roll_rad"
+    unit_convert: "rad_to_deg"
+  meas_pitch_deg:
+    source: "imu_pitch_rad"
+    unit_convert: "rad_to_deg"
+  meas_yaw_deg:
+    source: "imu_yaw_rad"
+    unit_convert: "rad_to_deg"
+  est_x_m: "nav_x_m"
+  est_y_m: "nav_y_m"
+  est_z_m: "nav_z_m"
+  est_roll_deg: "nav_roll_deg"
+  est_pitch_deg: "nav_pitch_deg"
+  est_yaw_deg: "nav_yaw_deg"
+  est_u_mps: "nav_u_mps"
+  cmd_prop_rpm: "thruster_rpm_cmd"
+  cmd_fin1_deg: "fin1_cmd_deg"
+  cmd_fin2_deg: "fin2_cmd_deg"
+  cmd_fin3_deg: "fin3_cmd_deg"
+  cmd_fin4_deg: "fin4_cmd_deg"
+  meas_battery_v: "batt_v"
+  meas_leak: "leak_flag"

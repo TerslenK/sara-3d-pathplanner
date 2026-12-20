@@ -1,0 +1,114 @@
+{
+  "schema_version": "1.0.0",
+  "mission_id": "t1_basic_nav",
+  "mission_type": "T1",
+  "description": "TEKNOFEST 2027 Temel Gorev T1: 10 m dive to 2 m, 50 m outbound cruise, U-turn, return to 15 m finish & safe shutdown.",
+  "arena_preset": "teknofest_2027_sea",
+  "vehicle_config": "configs/vehicles/default_sara.yaml",
+  "sensor_config": "configs/sensors/default_suite.yaml",
+  "turn_direction": "starboard",
+  "waypoints": [
+    {
+      "x_m": 0.0,
+      "y_m": 0.0,
+      "z_m": 0.08,
+      "heading_deg": 0.0,
+      "pitch_deg": -14.0,
+      "tangent_in_scale_m": 4.0,
+      "tangent_out_scale_m": 6.0,
+      "target_speed_mps": 1.9
+    },
+    {
+      "x_m": 8.5,
+      "y_m": 0.0,
+      "z_m": 2.0,
+      "heading_deg": 0.0,
+      "pitch_deg": 0.0,
+      "tangent_in_scale_m": 6.0,
+      "tangent_out_scale_m": 8.0,
+      "target_speed_mps": 2.1
+    },
+    {
+      "x_m": 49.5,
+      "y_m": 0.0,
+      "z_m": 2.0,
+      "heading_deg": 0.0,
+      "pitch_deg": 0.0,
+      "tangent_in_scale_m": 10.0,
+      "tangent_out_scale_m": 7.45,
+      "target_speed_mps": 2.1
+    },
+    {
+      "x_m": 54.0,
+      "y_m": 4.5,
+      "z_m": 2.0,
+      "heading_deg": 90.0,
+      "pitch_deg": 0.0,
+      "tangent_in_scale_m": 7.45,
+      "tangent_out_scale_m": 7.45,
+      "target_speed_mps": 1.7
+    },
+    {
+      "x_m": 49.5,
+      "y_m": 9.0,
+      "z_m": 2.0,
+      "heading_deg": 180.0,
+      "pitch_deg": 0.0,
+      "tangent_in_scale_m": 7.45,
+      "tangent_out_scale_m": 10.0,
+      "target_speed_mps": 2.1
+    },
+    {
+      "x_m": 22.0,
+      "y_m": 9.0,
+      "z_m": 2.0,
+      "heading_deg": 180.0,
+      "pitch_deg": 0.0,
+      "tangent_in_scale_m": 8.0,
+      "tangent_out_scale_m": 6.5,
+      "target_speed_mps": 1.8
+    },
+    {
+      "x_m": 15.0,
+      "y_m": 9.0,
+      "z_m": 0.25,
+      "heading_deg": 180.0,
+      "pitch_deg": 12.0,
+      "tangent_in_scale_m": 6.5,
+      "tangent_out_scale_m": 3.0,
+      "target_speed_mps": 1.0
+    }
+  ],
+  "event_markers": [
+    {
+      "name": "outbound_start_log",
+      "event_type": "LOG_TAG",
+      "trigger_mode": "plane",
+      "center_ned_m": [10.0, 0.0, 2.0],
+      "plane_normal_ned": [1.0, 0.0, 0.0],
+      "params": { "tag": "passed_10m_gate" }
+    },
+    {
+      "name": "finish_shutdown",
+      "event_type": "MISSION_STOP",
+      "trigger_mode": "sphere",
+      "center_ned_m": [15.2, 9.0, 0.4],
+      "radius_m": 1.8,
+      "params": { "reason": "t1_finish_zone_reached" }
+    }
+  ],
+  "safety_limits": {
+    "max_duration_s": 180.0,
+    "max_depth_m": 6.0,
+    "max_roll_deg": 65.0,
+    "max_pitch_deg": 75.0,
+    "min_battery_voltage_v": 13.2,
+    "surface_depth_threshold_m": 0.35,
+    "surface_dwell_s": 0.15,
+    "hatch_pitch_min_deg": 15.0,
+    "hatch_pitch_max_deg": 48.0
+  },
+  "environment": {
+    "water_density_kg_m3": 1025.0
+  }
+}

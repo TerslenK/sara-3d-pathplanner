@@ -1,0 +1,91 @@
+schema_version: "1.0.0"
+suite_id: "default_suite"
+sensors:
+  - sensor_id: "imu_main"
+    plugin: "imu_ahrs"
+    enabled: true
+    rate_hz: 50.0
+    delay_s: 0.01
+    params:
+      accel_noise_std_mps2: 0.04
+      accel_bias_init_mps2: [0.01, -0.01, 0.015]
+      accel_bias_rw_std: 0.0005
+      gyro_noise_std_rad_s: 0.004
+      gyro_bias_init_rad_s: [0.001, -0.001, 0.0015]
+      gyro_bias_rw_std: 0.00005
+      mag_noise_std_ut: 0.35
+      enable_iron_distortion: false
+      hard_iron_offset_ut: [0.0, 0.0, 0.0]
+      soft_iron_matrix:
+        - [1.0, 0.0, 0.0]
+        - [0.0, 1.0, 0.0]
+        - [0.0, 0.0, 1.0]
+      enable_thruster_emi: false
+      thruster_emi_ut_at_max_rpm: [0.0, 3.0, 1.5]
+      provide_ahrs_euler: true
+      ahrs_roll_pitch_noise_deg: 0.35
+      ahrs_yaw_noise_deg: 0.70
+      quantization_gyro_rad_s: 0.0005
+
+  - sensor_id: "depth_ms5837"
+    plugin: "pressure_depth"
+    enabled: true
+    rate_hz: 50.0
+    delay_s: 0.01
+    params:
+      # Physical body-frame lever arm relative to C_G (Spec p. 5 Ilk Yuzeye Cikis)
+      lever_arm_b_m: [0.18, 0.0, 0.0]
+      noise_std_m: 0.012
+      surface_tare_bias_m: 0.005
+      quantization_m: 0.002
+
+  - sensor_id: "prop_tach_speed"
+    plugin: "prop_speed"
+    enabled: true
+    rate_hz: 50.0
+    delay_s: 0.01
+    params:
+      rpm_noise_std: 8.0
+      rpm_quantization: 1.0
+      speed_noise_std_mps: 0.04
+      speed_scale_error: 1.0
+
+  - sensor_id: "safety_discrete"
+    plugin: "discrete_safety"
+    enabled: true
+    rate_hz: 50.0
+    delay_s: 0.0
+    params:
+      nominal_voltage_v: 16.4
+      idle_current_a: 1.8
+      max_motor_current_a: 18.0
+      battery_capacity_ah: 8.0
+      internal_resistance_ohm: 0.04
+
+  # Optional plug-in aiding sensors (disabled by default for pure dead-reckoning baseline)
+  - sensor_id: "dvl_optional"
+    plugin: "dvl"
+    enabled: false
+    rate_hz: 10.0
+    delay_s: 0.04
+    params:
+      vel_noise_std_mps: 0.015
+      scale_factor_error: 1.0
+      dropout_prob: 0.0
+
+  - sensor_id: "gps_surface_optional"
+    plugin: "surface_gps"
+    enabled: false
+    rate_hz: 5.0
+    delay_s: 0.10
+    params:
+      pos_noise_std_m: 0.8
+      max_antenna_depth_m: 0.25
+
+  - sensor_id: "usbl_optional"
+    plugin: "usbl"
+    enabled: false
+    rate_hz: 1.0
+    delay_s: 0.20
+    params:
+      pos_noise_std_m: 0.45

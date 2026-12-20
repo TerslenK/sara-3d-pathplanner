@@ -1,0 +1,140 @@
+{
+  "schema_version": "1.0.0",
+  "preset_id": "test_pool",
+  "description": "Local freshwater test pool preset (50 m pool, 4.0 m depth) using TEKNOFEST 2027 T1/T2 rules.",
+  "strict_literal_table": false,
+  "arena": {
+    "x_min_m": 0.0,
+    "x_max_m": 50.0,
+    "y_min_m": -10.0,
+    "y_max_m": 10.0,
+    "centerline_y_m": 0.0,
+    "seabed_depth_m": 4.0,
+    "structural_design_depth_m": 10.0,
+    "water_density_kg_m3": 1000.0,
+    "rocket_safety_radius_m": 25.0
+  },
+  "common_start": {
+    "corridor_length_m": 10.0,
+    "target_depth_m": 2.0,
+    "exclude_first_10m_from_timer": true,
+    "exclude_first_10m_from_cruise_depth": true,
+    "full_depth_range_m": [1.5, 2.5],
+    "full_heading_dev_max_deg": 10.0,
+    "full_single_criterion_pts": 10,
+    "full_both_criteria_pts": 30,
+    "partial_depth_range_literal_m": [2.5, 3.0],
+    "partial_depth_range_shallow_m": [1.0, 1.5],
+    "partial_heading_dev_range_deg": [10.0, 20.0],
+    "partial_single_criterion_pts": 5,
+    "partial_both_criteria_pts": 15
+  },
+  "time_bands_temel": [
+    { "max_time_s": 60.0, "points": 25 },
+    { "max_time_s": 90.0, "points": 20 },
+    { "max_time_s": 120.0, "points": 15 },
+    { "max_time_s": 150.0, "points": 10 },
+    { "max_time_s": 180.0, "points": 5 }
+  ],
+  "t1": {
+    "max_points": 300,
+    "pass_threshold_points": 150,
+    "max_duration_s": 180.0,
+    "default_turn_direction": "starboard",
+    "outbound_turn_x_bands": [
+      { "ranges": [[48.0, 52.0]], "points": 70 },
+      { "ranges": [[45.0, 48.0], [52.0, 55.0]], "points": 50 },
+      { "ranges": [[40.0, 45.0], [55.0, 60.0]], "points": 40 }
+    ],
+    "return_heading_dev_bands_deg": {
+      "full_range_continuous_deg": [0.0, 10.0],
+      "full_range_literal_deg": [5.0, 10.0],
+      "full_points": 50,
+      "partial_bands": [
+        { "ranges": [[10.0, 25.0]], "points": 40 },
+        { "ranges": [[25.0, 40.0]], "points": 30 }
+      ]
+    },
+    "finish_zone": {
+      "require_surfacing_and_safe_shutdown": true,
+      "negative_buoyancy_penalty_pts": 5,
+      "x_bands_m": [
+        { "ranges": [[12.5, 17.5]], "points": 70 },
+        { "ranges": [[17.5, 22.5]], "points": 50 },
+        { "ranges": [[22.5, 27.5]], "points": 35 }
+      ]
+    },
+    "cruise_depth": {
+      "target_depth_m": 2.0,
+      "aggregation": "time_weighted_mae",
+      "continuous_abs_error_bands_m": [
+        { "ranges": [[0.0, 0.25]], "points": 55 },
+        { "ranges": [[0.25, 1.25]], "points": 40 },
+        { "ranges": [[1.25, 2.25]], "points": 30 }
+      ],
+      "literal_depth_bands_m": [
+        { "ranges": [[1.75, 2.25]], "points": 55 },
+        { "ranges": [[2.25, 3.25]], "points": 40 },
+        { "ranges": [[3.25, 4.25]], "points": 30 }
+      ]
+    }
+  },
+  "t2": {
+    "max_points": 300,
+    "pass_threshold_points": 150,
+    "max_duration_s": 180.0,
+    "outbound_dive_start": {
+      "full_x_range_m": [25.0, 35.0],
+      "full_abs_ez_max_m": 0.5,
+      "full_points": 40,
+      "partial1_x_range_m": [30.0, 40.0],
+      "partial1_abs_ez_literal_m": [0.75, 1.25],
+      "partial1_abs_ez_continuous_m": [0.5, 1.25],
+      "partial1_points": 30,
+      "partial2_x_range_m": [35.0, 45.0],
+      "partial2_abs_ez_range_m": [0.75, 1.75],
+      "partial2_points": 20
+    },
+    "dive_depth": {
+      "target_depth_m": 3.0,
+      "abs_diff_bands_m": [
+        { "ranges": [[0.0, 1.0]], "points": 50 },
+        { "ranges": [[1.0, 2.0]], "points": 35 },
+        { "ranges": [[2.0, 3.0]], "points": 25 }
+      ]
+    },
+    "surfacing_pitch_deg": {
+      "target_pitch_deg": 30.0,
+      "bands_deg": [
+        { "ranges": [[25.0, 35.0]], "points": 50 },
+        { "ranges": [[30.0, 40.0], [15.0, 25.0]], "points": 35 },
+        { "ranges": [[35.0, 45.0], [5.0, 15.0]], "points": 25 }
+      ]
+    },
+    "ascent_time_s": {
+      "literal_bands_s": [
+        { "ranges": [[1.5, 2.5]], "points": 15 },
+        { "ranges": [[2.5, 3.5]], "points": 15 },
+        { "ranges": [[3.5, 4.5]], "points": 10 }
+      ],
+      "continuous_bands_s": [
+        { "ranges": [[0.0, 3.5]], "points": 15 },
+        { "ranges": [[3.5, 4.5]], "points": 10 }
+      ]
+    },
+    "hatch_points": {
+      "full_open": 15,
+      "partial_open": 10
+    },
+    "separation_points": {
+      "clean_separation": 50,
+      "partial_motion": 25
+    },
+    "rocket_flight_distance_m": [
+      { "ranges": [[10.0, 15.0]], "points": 25 },
+      { "ranges": [[7.5, 12.5], [12.5, 17.5]], "points": 20 },
+      { "ranges": [[5.0, 10.0], [15.0, 20.0]], "points": 15 }
+    ]
+  },
+  "extensions": {}
+}

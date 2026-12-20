@@ -1,0 +1,50 @@
+# Default TEKNOFEST E5 parametric sensitivity sweep configuration (OAT & LHS).
+schema_version: "1.0.0"
+sweep_id: "e5_default_t1_sensitivity"
+mission_config: "configs/missions/t1_basic_nav.json"
+vehicle_config: "configs/vehicles/default_sara.yaml"
+rules_config: "configs/competition_rules/teknofest_2027_sea.json"
+sensor_config: "configs/sensors/default_suite.yaml"
+perfect_state: false
+seed: 2027
+parameters:
+  cg_x_shift_m:
+    low: -0.010
+    high: 0.010
+    unit: "m"
+    description: "Longitudinal C_G manufacturing tolerance (+/-10 mm, Rule 3.4.11)."
+  cb_z_offset_m:
+    low: -0.020
+    high: -0.010
+    unit: "m"
+    description: "Vertical C_B metacentric separation z_b (-20 mm to -10 mm)."
+  net_buoyancy_delta_n:
+    low: -2.0
+    high: 3.0
+    unit: "N"
+    description: "Net buoyancy trim variation around +3.0 N nominal (+1 N to +6 N)."
+  drag_scale:
+    low: 0.80
+    high: 1.25
+    unit: "mult"
+    description: "Hull/appendage hydrodynamic drag uncertainty (-20% / +25%)."
+  added_mass_scale:
+    low: 0.85
+    high: 1.20
+    unit: "mult"
+    description: "Added mass matrix uncertainty (-15% / +20%)."
+  fin_effectiveness_scale:
+    low: 0.80
+    high: 1.20
+    unit: "mult"
+    description: "Control surface lift effectiveness variation (+/-20%)."
+  current_speed_mps:
+    low: 0.0
+    high: 0.15
+    unit: "m/s"
+    description: "Ambient horizontal sea current magnitude."
+  depth_bias_m:
+    low: -0.05
+    high: 0.05
+    unit: "m"
+    description: "Pressure sensor surface tare offset uncertainty (+/-5 cm)."

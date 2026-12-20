@@ -1,0 +1,106 @@
+schema_version: "1.0.0"
+vehicle_id: "default_sara"
+name: "SARA Default Torpedo Baseline (TEKNOFEST 2027)"
+description: >-
+  Modular default AUV satisfying all TEKNOFEST 2027 geometric and mass constraints
+  (L <= 1.20 m, D_enclosing <= 0.20 m, m <= 25 kg) with Myring hull form, X/+ tail fins,
+  advance-ratio propeller model, and 300x60 mm non-energetic model rocket payload.
+
+geometry:
+  length_m: 1.15
+  max_diameter_m: 0.16
+  enclosing_diameter_m: 0.195
+  nose_length_m: 0.22
+  tail_length_m: 0.28
+  myring_n: 2.0
+  myring_theta_tail_deg: 22.0
+  cg_from_nose_m: 0.56
+  displaced_volume_m3: 0.01708
+  surface_station_count: 15
+
+mass_properties:
+  dry_mass_kg: 17.20
+  trim_mass_offset_kg: 0.0
+  # Body frame origin O_b is at full-mission C_G (r_g_b = [0, 0, 0] prior to rocket separation).
+  r_cg_b_m: [0.0, 0.0, 0.0]
+  # Center of buoyancy 15 mm directly above C_G (negative z_b since +z_b is down).
+  r_cb_b_m: [0.0, 0.0, -0.015]
+  # Full 3x3 symmetric inertia tensor about O_b [kg*m^2].
+  inertia_tensor_kg_m2:
+    - [0.072, 0.0, 0.0]
+    - [0.0, 1.45, 0.0]
+    - [0.0, 0.0, 1.45]
+
+hydrodynamics:
+  provider: "myring_remus_baseline"
+  includes_neutral_fins: false
+  axial_drag_coeff_frontal: 0.22
+  crossflow_drag_coeff: 1.10
+  linear_surge_damping_n_s_m: 0.40
+  linear_sway_damping_n_s_m: 4.50
+  linear_heave_damping_n_s_m: 4.50
+  linear_roll_damping_nm_s_rad: 0.18
+  linear_pitch_damping_nm_s_rad: 1.20
+  linear_yaw_damping_nm_s_rad: 1.20
+  quadratic_roll_damping_nm_s2_rad2: 0.12
+  shroud_projected_area_m2: 0.0095
+  shroud_cl_alpha_per_rad: 3.5
+  shroud_x_b_m: -0.57
+  added_mass_scale: 1.0
+  drag_scale: 1.0
+  csv_cfd_table_path: null
+
+propulsion:
+  propeller_x_b_m: -0.57
+  propeller_diameter_m: 0.090
+  wake_fraction: 0.15
+  thrust_deduction: 0.10
+  kt_coeffs: [0.42, -0.28, 0.0]
+  kq_coeffs: [0.055, -0.032, 0.0]
+  handedness: 1
+  max_rpm: 2900.0
+  min_rpm: -1800.0
+  motor_time_constant_s: 0.12
+  enable_roll_reaction_torque: true
+
+fins:
+  # Hot-swappable between "X" and "+".
+  # Fin 1-4 indexed clockwise from top (-z_b) looking forward along +x_b.
+  layout: "X"
+  fin_x_b_m: -0.48
+  fin_radial_center_m: 0.068
+  fin_area_m2: 0.0055
+  fin_aspect_ratio: 2.2
+  cl_alpha_per_rad: 3.4
+  cd0: 0.02
+  oswald_efficiency: 0.80
+  stall_angle_deg: 18.0
+  max_deflection_deg: 25.0
+  slew_rate_deg_s: 250.0
+  servo_time_constant_s: 0.05
+  servo_delay_s: 0.02
+  effectiveness_scale: 1.0
+
+payload:
+  hatch_open_duration_s: 0.40
+  hatch_drag_increment_n_s2_m2: 1.80
+  hatch_pitch_moment_coeff_nm_s2_m2: 0.18
+  rocket_length_m: 0.300
+  rocket_diameter_m: 0.060
+  rocket_mass_kg: 0.45
+  rocket_cg_b_m: [0.32, 0.0, 0.0]
+  rocket_exit_nose_b_m: [0.59, 0.0, 0.0]
+  rocket_exit_speed_mps: 11.5
+  rocket_launch_stroke_s: 0.08
+  rocket_air_drag_coeff: 0.45
+  rocket_air_density_kg_m3: 1.225
+
+limits:
+  u_min_mps: 0.5
+  u_cruise_mps: 1.5
+  u_max_mps: 3.0
+  min_turning_radius_m: 2.5
+  max_cruise_pitch_deg: 25.0
+  launch_pitch_deg: 30.0
+  min_depth_m: 0.0
+  max_depth_m: 6.0
