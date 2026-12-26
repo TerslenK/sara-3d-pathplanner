@@ -58,14 +58,25 @@ class FreeSurfaceModel:
     def __init__(self, vehicle: VehicleConfig) -> None:
         self.vehicle = vehicle
         geom = vehicle.geometry
-        n = geom.surface_station_count
-        dx = geom.length_m / n
-        x_nose = (np.arange(n, dtype=np.float64) + 0.5) * dx
-        self._station_dx = dx
-        self._station_x_b = geom.cg_from_nose_m - x_nose
-        self._station_r = np.array(
-            [myring_radius_m(float(xn), geom) for xn in x_nose], dtype=np.float64
-        )
+        if (
+            geom.custom_station_x_b_m is not None
+            and geom.custom_station_r_m is not None
+            and len(geom.custom_station_x_b_m) >= 5
+            and len(geom.custom_station_x_b_m) == len(geom.custom_station_r_m)
+        ):
+            self._station_x_b = np.asarray(geom.custom_station_x_b_m, dtype=np.float64)
+            self._station_r = np.maximum(0.0, np.asarray(geom.custom_station_r_m, dtype=np.float64))
+            n = len(self._station_x_b)
+            self._station_dx = geom.length_m / n
+        else:
+            n = geom.surface_station_count
+            dx = geom.length_m / n
+            x_nose = (np.arange(n, dtype=np.float64) + 0.5) * dx
+            self._station_dx = dx
+            self._station_x_b = geom.cg_from_nose_m - x_nose
+            self._station_r = np.array(
+                [myring_radius_m(float(xn), geom) for xn in x_nose], dtype=np.float64
+            )
 
         # Normalized cross-sectional area weights matching full displaced volume
         areas = math.pi * (self._station_r**2)

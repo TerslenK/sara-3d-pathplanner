@@ -36,6 +36,18 @@ class GeometryConfig(BaseModel):
         le=101,
         description="Number of longitudinal strips for free-surface model.",
     )
+    custom_station_x_b_m: list[float] | None = Field(
+        default=None,
+        description="Optional CAD-sliced longitudinal station x_b coordinates [m].",
+    )
+    custom_station_r_m: list[float] | None = Field(
+        default=None,
+        description="Optional CAD-sliced cross-section equivalent radii r(x_b) [m].",
+    )
+    mesh_stl_path: str | None = Field(
+        default=None,
+        description="Optional path to external CAD .STL mesh for 3D visualization.",
+    )
 
     @model_validator(mode="after")
     def _validate_hull_sections(self) -> GeometryConfig:

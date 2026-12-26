@@ -2,8 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
+import json
+import math
+import queue
+import threading
 import time
-from dataclasses import dataclass, field
+import urllib.request
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -109,6 +116,7 @@ class HILSimulationRunner:
         realtime: bool = False,
         post_complete_settle_s: float = 2.0,
         csv_output_path: str | Path | None = None,
+        on_frame: Callable[[TelemetryRow], None] | None = None,
     ) -> HILResult:
         """Execute closed-loop HIL run exchanging SensorPacket / ActuatorPacket at 1/dt_ctrl_s."""
         self.plant.reset(prop_rpm=0.0, env_seed=self.seed)
@@ -271,17 +279,18 @@ class HILSimulationRunner:
                     active_fault=active_fault,
                     events=[],
                 )
-                rows.append(
-                    TelemetryRow.from_step(
-                        state=state,
-                        sensor=sensor_frame,
-                        est=est_state,
-                        gnc_out=gnc_out,
-                        act=mats.actuator_state,
-                        payload=payload_state,
-                        submergence_frac=mats.surface.volume_fraction,
-                    )
+                row = TelemetryRow.from_step(
+                    state=state,
+                    sensor=sensor_frame,
+                    est=est_state,
+                    gnc_out=gnc_out,
+                    act=mats.actuator_state,
+                    payload=payload_state,
+                    submergence_frac=mats.surface.volume_fraction,
                 )
+                rows.append(row)
+                if on_frame is not None:
+                    on_frame(row)
 
                 if (
                     mission_complete
@@ -357,3 +366,61 @@ class HILSimulationRunner:
             watchdog_aborted=watchdog_aborted,
             metadata=metadata,
         )
+
+
+def _clean_json_dict(d: dict[str, Any]) -> dict[str, Any]:
+    return {k: (None if isinstance(v, float) and not math.isfinite(v) else v) for k, v in d.items()}
+
+
+class GuiHilStreamPublisher:
+    """Non-blocking background HTTP streamer pushing live HIL frames to the 3D Web GUI."""
+
+    def __init__(self, gui_api_url: str, frame_stride: int = 2) -> None:
+        self._url = gui_api_url.rstrip("/") + "/api/hil/push"
+        self._stride = max(1, int(frame_stride))
+        self._count = 0
+        self._q: queue.Queue[dict[str, Any] | None] = queue.Queue(maxsize=64)
+        self._thread = threading.Thread(target=self._worker, daemon=True)
+        self._thread.start()
+
+    def _post(self, payload: dict[str, Any]) -> None:
+        body = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            self._url,
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with contextlib.suppress(Exception), urllib.request.urlopen(req, timeout=0.35):
+            pass
+
+    def _worker(self) -> None:
+        while True:
+            item = self._q.get()
+            if item is None:
+                return
+            self._post(item)
+
+    def push_reset(self, mission_id: str, vehicle_id: str) -> None:
+        self._count = 0
+        with contextlib.suppress(queue.Full):
+            self._q.put_nowait(
+                {"type": "reset", "mission_id": mission_id, "vehicle_id": vehicle_id}
+            )
+
+    def push_frame(self, row: TelemetryRow) -> None:
+        idx = self._count
+        self._count += 1
+        if idx % self._stride != 0:
+            return
+        with contextlib.suppress(queue.Full):
+            self._q.put_nowait({"type": "frame", "frame": _clean_json_dict(asdict(row))})
+
+    def push_complete(self, summary: dict[str, Any]) -> None:
+        with contextlib.suppress(queue.Full):
+            self._q.put({"type": "complete", "summary": summary}, timeout=0.5)
+
+    def close(self) -> None:
+        with contextlib.suppress(queue.Full):
+            self._q.put(None, timeout=0.5)
+        self._thread.join(timeout=1.5)

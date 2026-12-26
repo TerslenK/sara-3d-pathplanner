@@ -14,18 +14,32 @@ from sara_sim.analysis.e5_sensitivity import (
     run_e5_sweep,
 )
 from sara_sim.analysis.e6_replay import E6ComparisonReport, TrackMetrics, run_e6_replay
+from sara_sim.analysis.system_id import (
+    DEFAULT_CALIBRATION_PARAMS,
+    PARAMETER_BOUNDS,
+    FitMetrics,
+    SystemIDReport,
+    apply_calibrated_params,
+    run_system_id,
+)
 
 __all__ = [
+    "DEFAULT_CALIBRATION_PARAMS",
+    "PARAMETER_BOUNDS",
     "E2Report",
     "E5SweepReport",
     "E6ComparisonReport",
+    "FitMetrics",
     "SweepRunRecord",
+    "SystemIDReport",
     "TrackMetrics",
     "TrimPoint",
+    "apply_calibrated_params",
     "apply_parameter_overrides",
     "compute_longitudinal_eigenvalues",
     "run_e2_verification",
     "run_e5_sweep",
     "run_e6_replay",
+    "run_system_id",
     "solve_level_trim_3dof",
 ]

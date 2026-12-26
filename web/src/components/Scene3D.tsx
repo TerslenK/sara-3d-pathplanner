@@ -1103,6 +1103,7 @@ function SaraVehicleAndRocket({
 }) {
   const hullRef = useRef<THREE.Group | null>(null);
   const propRef = useRef<THREE.Mesh | null>(null);
+  const customCadGeometry = useEditorStore((s) => s.customCadGeometry);
 
   const x = frame.true_x_m ?? frame.est_x_m ?? 0;
   const y = frame.true_y_m ?? frame.est_y_m ?? 0;
@@ -1153,16 +1154,35 @@ function SaraVehicleAndRocket({
         quaternion={quatThree}
         scale={[visScale, visScale, visScale]}
       >
-        {/* Main cylindrical body (TEKNOFEST Rule 3.3.15 high-visibility orange) */}
-        <mesh rotation={[0, 0, Math.PI / 2]}>
-          <cylinderGeometry args={[0.08, 0.08, 0.68, 20]} />
-          <meshStandardMaterial color="#f97316" roughness={0.35} metalness={0.15} />
-        </mesh>
-        {/* Tapered nose */}
-        <mesh position={[0.45, 0, 0]} rotation={[0, 0, -Math.PI / 2]}>
-          <coneGeometry args={[0.08, 0.24, 20]} />
-          <meshStandardMaterial color="#fb923c" roughness={0.35} />
-        </mesh>
+        {customCadGeometry ? (
+          /* Imported team CAD .STL mesh aligned to SARA body frame */
+          <mesh geometry={customCadGeometry}>
+            <meshStandardMaterial color="#f97316" roughness={0.32} metalness={0.18} />
+          </mesh>
+        ) : (
+          <>
+            {/* Main cylindrical body (TEKNOFEST Rule 3.3.15 high-visibility orange) */}
+            <mesh rotation={[0, 0, Math.PI / 2]}>
+              <cylinderGeometry args={[0.08, 0.08, 0.68, 20]} />
+              <meshStandardMaterial color="#f97316" roughness={0.35} metalness={0.15} />
+            </mesh>
+            {/* Tapered nose */}
+            <mesh position={[0.45, 0, 0]} rotation={[0, 0, -Math.PI / 2]}>
+              <coneGeometry args={[0.08, 0.24, 20]} />
+              <meshStandardMaterial color="#fb923c" roughness={0.35} />
+            </mesh>
+            {/* Tapered tail cone */}
+            <mesh position={[-0.44, 0, 0]} rotation={[0, 0, Math.PI / 2]}>
+              <coneGeometry args={[0.08, 0.22, 20]} />
+              <meshStandardMaterial color="#ea580c" roughness={0.4} />
+            </mesh>
+            {/* Mandatory tail propeller shroud ring (Rule 3.4.22) */}
+            <mesh position={[-0.56, 0, 0]} rotation={[0, Math.PI / 2, 0]}>
+              <torusGeometry args={[0.068, 0.012, 10, 24]} />
+              <meshStandardMaterial color="#cbd5e1" metalness={0.5} roughness={0.3} />
+            </mesh>
+          </>
+        )}
         {/* Articulated nose hatch flap */}
         <group position={[0.46, 0.06, 0]} rotation={[0, 0, hatchFrac * 1.45]}>
           <mesh position={[0.06, 0.01, 0]}>
@@ -1170,16 +1190,6 @@ function SaraVehicleAndRocket({
             <meshStandardMaterial color="#facc15" />
           </mesh>
         </group>
-        {/* Tapered tail cone */}
-        <mesh position={[-0.44, 0, 0]} rotation={[0, 0, Math.PI / 2]}>
-          <coneGeometry args={[0.08, 0.22, 20]} />
-          <meshStandardMaterial color="#ea580c" roughness={0.4} />
-        </mesh>
-        {/* Mandatory tail propeller shroud ring (Rule 3.4.22) */}
-        <mesh position={[-0.56, 0, 0]} rotation={[0, Math.PI / 2, 0]}>
-          <torusGeometry args={[0.068, 0.012, 10, 24]} />
-          <meshStandardMaterial color="#cbd5e1" metalness={0.5} roughness={0.3} />
-        </mesh>
         {/* Spinning propeller blades */}
         <mesh ref={propRef} position={[-0.56, 0, 0]}>
           <boxGeometry args={[0.015, 0.11, 0.024]} />

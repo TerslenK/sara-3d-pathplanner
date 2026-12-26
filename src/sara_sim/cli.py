@@ -8,7 +8,13 @@ import sys
 from pathlib import Path
 from typing import Literal, cast
 
-from sara_sim.analysis import run_e2_verification, run_e5_sweep, run_e6_replay
+from sara_sim.analysis import (
+    DEFAULT_CALIBRATION_PARAMS,
+    run_e2_verification,
+    run_e5_sweep,
+    run_e6_replay,
+    run_system_id,
+)
 from sara_sim.analysis.e5_sensitivity import load_sweep_yaml
 from sara_sim.config import (
     export_json_schemas,
@@ -17,7 +23,13 @@ from sara_sim.config import (
     load_sensor_suite_config,
     load_vehicle_config,
 )
-from sara_sim.hil import HILSimulationRunner, SerialHILTransport, UdpHILTransport
+from sara_sim.hil import (
+    GuiHilStreamPublisher,
+    HILSimulationRunner,
+    SerialHILTransport,
+    UdpHILTransport,
+)
+from sara_sim.physics import analyze_stl_hull, apply_cad_hull_to_vehicle
 from sara_sim.planning import CubicSpline3D, mirror_mission_turn_direction
 from sara_sim.simulation import SimulationRunner
 
@@ -197,6 +209,12 @@ def _cmd_hil(args: argparse.Namespace) -> int:
         )
         print(f"SARA HIL Serial connected on {args.serial_port} @ {args.baudrate} baud")
 
+    publisher = (
+        GuiHilStreamPublisher(args.gui_url, frame_stride=args.gui_stride) if args.gui_url else None
+    )
+    if publisher is not None:
+        publisher.push_reset(mission.mission_id, vehicle.vehicle_id)
+
     with transport:
         runner = HILSimulationRunner(
             vehicle=vehicle,
@@ -212,7 +230,12 @@ def _cmd_hil(args: argparse.Namespace) -> int:
             reply_timeout_s=args.timeout_s,
             realtime=bool(args.realtime),
             csv_output_path=args.output_csv,
+            on_frame=publisher.push_frame if publisher is not None else None,
         )
+
+    if publisher is not None:
+        publisher.push_complete(res.metadata)
+        publisher.close()
 
     print(
         f"HIL Complete: rx={res.packets_received}/{res.packets_sent}, "
@@ -230,6 +253,61 @@ def _cmd_hil(args: argparse.Namespace) -> int:
     return (
         0 if (not res.watchdog_aborted and (res.evaluation is None or res.evaluation.passed)) else 2
     )
+
+
+def _cmd_calibrate(args: argparse.Namespace) -> int:
+    vehicle = load_vehicle_config(args.vehicle)
+    params = (
+        [p.strip() for p in args.params.split(",") if p.strip()]
+        if args.params
+        else list(DEFAULT_CALIBRATION_PARAMS)
+    )
+    report = run_system_id(
+        vehicle=vehicle,
+        real_csv_path=args.real_csv,
+        mapping_path=args.mapping,
+        params_to_fit=params,
+        sample_stride=args.stride,
+        max_nfev=args.max_evals,
+        output_dir=args.output_dir,
+    )
+    print(
+        f"System-ID Complete ({report.vehicle_id}): "
+        f"cost {report.before_metrics.weighted_cost:.4f} -> "
+        f"{report.after_metrics.weighted_cost:.4f} ({report.cost_improvement_pct:+.1f}%), "
+        f"depth RMSE {report.before_metrics.depth_rmse_m:.3f} -> "
+        f"{report.after_metrics.depth_rmse_m:.3f} m"
+    )
+    for k, v in report.fitted_params.items():
+        print(f"  {k}: {report.initial_params[k]:.4f} -> {v:.4f}")
+    for k, v in report.artifacts.items():
+        print(f"  {k}: {v}")
+    return 0
+
+
+def _cmd_import_cad(args: argparse.Namespace) -> int:
+    import yaml
+
+    base = load_vehicle_config(args.base_vehicle)
+    cad = analyze_stl_hull(args.stl, n_stations=args.stations)
+    veh = apply_cad_hull_to_vehicle(
+        base,
+        cad,
+        vehicle_id=args.vehicle_id,
+        mesh_stl_path=str(Path(args.stl)),
+    )
+    out_path = Path(args.output_yaml)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(
+        yaml.safe_dump(veh.model_dump(mode="json"), sort_keys=False),
+        encoding="utf-8",
+    )
+    print(
+        f"CAD Imported ({cad.triangle_count} tris, scale={cad.unit_scale_applied}): "
+        f"L={cad.length_m:.3f} m, D={cad.max_diameter_m:.3f} m, "
+        f"V={cad.displaced_volume_m3 * 1000.0:.2f} L -> {out_path}"
+    )
+    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -315,7 +393,39 @@ def build_parser() -> argparse.ArgumentParser:
     p_hil.add_argument("--seed", type=int, default=42)
     p_hil.add_argument("--run-id", default="hil_run")
     p_hil.add_argument("--output-csv", default=None)
+    p_hil.add_argument(
+        "--gui-url",
+        default=None,
+        help="Optional FastAPI URL (e.g. http://127.0.0.1:8000) for live 3D HIL viewing.",
+    )
+    p_hil.add_argument("--gui-stride", type=int, default=2)
     p_hil.set_defaults(func=_cmd_hil)
+
+    # calibrate (Auto System-ID)
+    p_cal = sub.add_parser(
+        "calibrate",
+        help="Auto System-ID: fit SARA physics parameters to a real pool/sea CSV log.",
+    )
+    p_cal.add_argument("--real-csv", required=True)
+    p_cal.add_argument("--mapping", default=None, help="Optional YAML column-mapping adapter.")
+    p_cal.add_argument("--vehicle", default="configs/vehicles/default_sara.yaml")
+    p_cal.add_argument("--params", default=None, help="Comma-separated params to fit.")
+    p_cal.add_argument("--stride", type=int, default=2)
+    p_cal.add_argument("--max-evals", type=int, default=45)
+    p_cal.add_argument("--output-dir", default="outputs/calibration")
+    p_cal.set_defaults(func=_cmd_calibrate)
+
+    # import-cad (.STL hull slicer)
+    p_cad = sub.add_parser(
+        "import-cad",
+        help="Slice a CAD .STL hull mesh into exact SARA geometry & free-surface stations.",
+    )
+    p_cad.add_argument("--stl", required=True, help="Path to binary or ASCII .STL hull file.")
+    p_cad.add_argument("--base-vehicle", default="configs/vehicles/default_sara.yaml")
+    p_cad.add_argument("--vehicle-id", default="sara_cad_hull")
+    p_cad.add_argument("--stations", type=int, default=21)
+    p_cad.add_argument("--output-yaml", default="configs/vehicles/sara_cad_hull.yaml")
+    p_cad.set_defaults(func=_cmd_import_cad)
 
     return parser
 

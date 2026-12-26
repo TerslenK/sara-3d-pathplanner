@@ -1,5 +1,7 @@
+import * as THREE from "three";
 import { create } from "zustand";
 import { saraApi } from "../api/client";
+import { parseStlToBufferGeometry } from "../math/stlParser";
 import type {
   CameraPreset,
   CompetitionRulesConfig,
@@ -68,6 +70,7 @@ interface EditorState {
   cameraPresetNonce: number;
 
   // Simulation parameters
+  sensorSuiteId: string;
   finLayout: FinLayout;
   perfectState: boolean;
   strictLiteralTable: boolean;
@@ -83,6 +86,11 @@ interface EditorState {
   // Simulation result & playback
   simResult: SimulateResponse | null;
   liveSocket: WebSocket | null;
+  hilWatching: boolean;
+  hilSocket: WebSocket | null;
+  customCadGeometry: THREE.BufferGeometry | null;
+  customCadFilename: string | null;
+  customCadSummary: string | null;
   frameIndex: number;
   playing: boolean;
   playbackSpeed: number;
@@ -108,6 +116,9 @@ interface EditorState {
   bootstrap: () => Promise<void>;
   loadMissionPreset: (missionId: string) => Promise<void>;
   loadArenaPreset: (presetId: string) => Promise<void>;
+  loadVehiclePreset: (vehicleId: string) => Promise<void>;
+  importCadStl: (file: File) => Promise<void>;
+  clearCadStl: () => void;
   setMission: (mission: MissionConfig) => void;
   updateWaypoint: (index: number, patch: Partial<Waypoint3D>) => void;
   addWaypointAfter: (index: number) => void;
@@ -137,6 +148,7 @@ interface EditorState {
   setCameraPreset: (preset: CameraPreset) => void;
   setSimParam: <
     K extends
+      | "sensorSuiteId"
       | "finLayout"
       | "perfectState"
       | "strictLiteralTable"
@@ -167,6 +179,8 @@ interface EditorState {
   runSimulation: () => Promise<void>;
   startLiveSimulation: () => void;
   stopLiveSimulation: () => void;
+  startHilWatch: () => void;
+  stopHilWatch: () => void;
   runE2Analytics: () => Promise<void>;
   runE5Analytics: (parameters?: Record<string, [number, number]>) => Promise<void>;
   setFrameIndex: (idx: number) => void;
@@ -206,6 +220,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   cameraPreset: "orbit",
   cameraPresetNonce: 0,
 
+  sensorSuiteId: "default_suite",
   finLayout: "X",
   perfectState: false,
   strictLiteralTable: false,
@@ -220,6 +235,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   simResult: null,
   liveSocket: null,
+  hilWatching: false,
+  hilSocket: null,
+  customCadGeometry: null,
+  customCadFilename: null,
+  customCadSummary: null,
   frameIndex: 0,
   playing: false,
   playbackSpeed: 1.0,
@@ -313,6 +333,54 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     } catch (err) {
       set({ error: err instanceof Error ? err.message : String(err) });
     }
+  },
+
+  loadVehiclePreset: async (vehicleId: string) => {
+    set({ error: null });
+    try {
+      const vehicle = await saraApi.getVehicle(vehicleId);
+      set({
+        vehicle,
+        vehicleOverrides: {},
+        finLayout: vehicle.fins.layout
+      });
+      await get().refreshSpline();
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : String(err) });
+    }
+  },
+
+  importCadStl: async (file: File) => {
+    const st = get();
+    set({ error: null });
+    try {
+      const buf = await file.arrayBuffer();
+      const geom = parseStlToBufferGeometry(buf);
+      const baseId = st.vehicle?.vehicle_id ?? "default_sara";
+      const resp = await saraApi.importVehicleStl(file, baseId);
+      const a = resp.analysis;
+      const prev = get().customCadGeometry;
+      if (prev) prev.dispose();
+      set((curr) => ({
+        customCadGeometry: geom,
+        customCadFilename: resp.filename,
+        customCadSummary: `L=${a.length_m.toFixed(2)}m · D=${a.max_diameter_m.toFixed(2)}m · ${(a.displaced_volume_m3 * 1000).toFixed(1)}L (${a.triangle_count} tris)`,
+        vehicleOverrides: {
+          ...curr.vehicleOverrides,
+          length_m: Number(a.length_m.toFixed(3)),
+          max_diameter_m: Number(a.max_diameter_m.toFixed(3)),
+          displaced_volume_m3: Number(a.displaced_volume_m3.toFixed(5))
+        }
+      }));
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : String(err) });
+    }
+  },
+
+  clearCadStl: () => {
+    const prev = get().customCadGeometry;
+    if (prev) prev.dispose();
+    set({ customCadGeometry: null, customCadFilename: null, customCadSummary: null });
   },
 
   setMission: (mission: MissionConfig) => {
@@ -614,6 +682,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         fin_layout: st.finLayout,
         vehicle_overrides: hasOverrides ? st.vehicleOverrides : null,
         arena_preset: st.rules.preset_id,
+        sensor_suite_id: st.sensorSuiteId,
         perfect_state: st.perfectState,
         strict_literal_table: st.strictLiteralTable,
         current_ned_mps: hasCurrent ? [st.currentX, st.currentY, 0.0] : null,
@@ -675,6 +744,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           fin_layout: st.finLayout,
           vehicle_overrides: hasOverrides ? st.vehicleOverrides : null,
           arena_preset: st.rules!.preset_id,
+          sensor_suite_id: st.sensorSuiteId,
           perfect_state: st.perfectState,
           strict_literal_table: st.strictLiteralTable,
           current_ned_mps: hasCurrent ? [st.currentX, st.currentY, 0.0] : null,
@@ -725,6 +795,74 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set({ liveStreaming: false, liveSocket: null });
   },
 
+  startHilWatch: () => {
+    const st = get();
+    st.stopLiveSimulation();
+    st.stopHilWatch();
+    const ws = saraApi.openHilWatchSocket();
+    const hilFrames: TelemetryFrame[] = [];
+    set({
+      hilWatching: true,
+      hilSocket: ws,
+      playing: false,
+      error: null,
+      simResult: {
+        run_id: "live_hil_watch",
+        mission_id: st.mission?.mission_id ?? "hil",
+        mission_type: st.mission?.mission_type ?? "T1",
+        vehicle_id: st.vehicle?.vehicle_id ?? "sara_realistic_field",
+        fin_layout: st.finLayout,
+        metadata: { mode: "live_hil_watch" },
+        evaluation: null,
+        events: [],
+        frames: hilFrames
+      },
+      frameIndex: 0
+    });
+    ws.onmessage = (evt) => {
+      const msg = JSON.parse(evt.data as string) as {
+        type: string;
+        frame?: TelemetryFrame;
+        mission_id?: string;
+        vehicle_id?: string;
+      };
+      if (msg.type === "reset") {
+        hilFrames.length = 0;
+        set((curr) => ({
+          simResult: curr.simResult
+            ? {
+                ...curr.simResult,
+                mission_id: msg.mission_id ?? curr.simResult.mission_id,
+                vehicle_id: msg.vehicle_id ?? curr.simResult.vehicle_id,
+                frames: []
+              }
+            : null,
+          frameIndex: 0
+        }));
+      } else if (msg.type === "frame" && msg.frame) {
+        hilFrames.push(msg.frame);
+        set((curr) => ({
+          simResult: curr.simResult ? { ...curr.simResult, frames: [...hilFrames] } : null,
+          frameIndex: hilFrames.length - 1
+        }));
+      }
+    };
+    ws.onclose = () => {
+      set({ hilWatching: false, hilSocket: null });
+    };
+    ws.onerror = () => {
+      set({ hilWatching: false, hilSocket: null, error: "Live HIL watch WebSocket error." });
+    };
+  },
+
+  stopHilWatch: () => {
+    const ws = get().hilSocket;
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+      ws.close();
+    }
+    set({ hilWatching: false, hilSocket: null });
+  },
+
   runE2Analytics: async () => {
     const st = get();
     if (!st.vehicle || !st.rules) return;
@@ -755,6 +893,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         fin_layout: st.finLayout,
         vehicle_overrides: hasOverrides ? st.vehicleOverrides : null,
         arena_preset: st.rules.preset_id,
+        sensor_suite_id: st.sensorSuiteId,
         perfect_state: st.perfectState,
         parameters,
         seed: st.seed

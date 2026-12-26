@@ -10,7 +10,7 @@ from sara_sim.hil.protocol import (
     sensor_frame_to_packet,
     serialize_hil_packet,
 )
-from sara_sim.hil.runner import HILResult, HILSimulationRunner
+from sara_sim.hil.runner import GuiHilStreamPublisher, HILResult, HILSimulationRunner
 from sara_sim.hil.transports import (
     HILTransport,
     InMemoryHILTransport,
@@ -21,6 +21,7 @@ from sara_sim.hil.transports import (
 
 __all__ = [
     "ActuatorPacket",
+    "GuiHilStreamPublisher",
     "HILResult",
     "HILSimulationRunner",
     "HILTransport",

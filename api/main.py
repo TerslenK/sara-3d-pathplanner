@@ -49,7 +49,12 @@ from sara_sim.config import (
 from sara_sim.core.frames import GRAVITY_MPS2, euler_rad_to_quat
 from sara_sim.core.types import ActuatorCmd, FSMState, VehicleState, VehicleState3DOF
 from sara_sim.gnc.commands import generate_command_stubs
-from sara_sim.physics import EnvironmentModel, Plant3DOF
+from sara_sim.physics import (
+    EnvironmentModel,
+    Plant3DOF,
+    analyze_stl_hull,
+    apply_cad_hull_to_vehicle,
+)
 from sara_sim.planning import CubicSpline3D, mirror_mission_turn_direction
 from sara_sim.simulation import SimulationRunner, evaluate_mission
 from sara_sim.simulation.runner import _ideal_estimated_state, _ideal_sensor_frame
@@ -244,6 +249,32 @@ def get_rules(preset_id: str) -> dict[str, Any]:
 def get_vehicle(vehicle_id: str) -> dict[str, Any]:
     path = _find_config_file("vehicles", vehicle_id, (".yaml", ".yml", ".json"))
     return load_vehicle_config(path).model_dump()
+
+
+@app.post("/api/vehicles/import-stl")
+async def import_vehicle_stl(
+    file: Annotated[UploadFile, File(...)],
+    base_vehicle_id: Annotated[str, Form()] = "default_sara",
+    vehicle_id: Annotated[str, Form()] = "sara_cad_hull",
+    n_stations: Annotated[int, Form()] = 21,
+) -> dict[str, Any]:
+    """Slice an uploaded binary/ASCII .STL CAD hull and extract exact SARA hydrostatics."""
+    raw = await file.read()
+    base = load_vehicle_config(
+        _find_config_file("vehicles", base_vehicle_id, (".yaml", ".yml", ".json"))
+    )
+    try:
+        cad = analyze_stl_hull(raw, n_stations=n_stations)
+        veh = apply_cad_hull_to_vehicle(base, cad, vehicle_id=_safe_id(vehicle_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _sanitize_json(
+        {
+            "filename": file.filename or "hull.stl",
+            "analysis": asdict(cad),
+            "vehicle": veh.model_dump(mode="json"),
+        }
+    )
 
 
 @app.post("/api/vehicles/{vehicle_id}")
@@ -738,6 +769,43 @@ async def websocket_live_simulate(ws: WebSocket) -> None:
         )
     except WebSocketDisconnect:
         return
+
+
+# ---------------------------------------------------------------------------
+# Live 3D HIL Broadcast Hub
+# ---------------------------------------------------------------------------
+
+_HIL_WATCHERS: set[WebSocket] = set()
+
+
+@app.post("/api/hil/push")
+async def push_hil_event(payload: dict[str, Any]) -> dict[str, int]:
+    """Receive live HIL frames from ``sara-sim hil --gui-url`` and broadcast to 3D watchers."""
+    dead: list[WebSocket] = []
+    clean = _sanitize_json(payload)
+    for ws in list(_HIL_WATCHERS):
+        try:
+            await ws.send_json(clean)
+        except Exception:
+            dead.append(ws)
+    for ws in dead:
+        _HIL_WATCHERS.discard(ws)
+    return {"watchers": len(_HIL_WATCHERS)}
+
+
+@app.websocket("/api/ws/hil/watch")
+async def ws_watch_hil(ws: WebSocket) -> None:
+    """Stream live Hardware-in-the-Loop (HIL) frames directly into the 3D Web GUI."""
+    await ws.accept()
+    _HIL_WATCHERS.add(ws)
+    try:
+        await ws.send_json({"type": "connected", "watchers": len(_HIL_WATCHERS)})
+        while True:
+            await ws.receive_text()
+    except WebSocketDisconnect:
+        pass
+    finally:
+        _HIL_WATCHERS.discard(ws)
 
 
 def run_server() -> None:

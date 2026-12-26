@@ -6,6 +6,7 @@ import csv
 import math
 from abc import ABC, abstractmethod
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -356,11 +357,13 @@ class MyringRemusHydrodynamics(HydrodynamicProvider):
 
 
 class CsvCfdHydrodynamics(MyringRemusHydrodynamics):
-    """CFD lookup-table hydrodynamic provider for ANSYS Fluent / Star-CCM+ CSV polars.
+    """1D (alpha) or 2D (alpha, beta) 6-DOF CFD polar table provider (ANSYS / OpenFOAM).
 
-    Expected CSV columns: ``alpha_deg, C_D, C_L, C_M`` (referenced to A_f and L).
-    Inherits Myring added mass & rotational damping while replacing static body
-    drag/lift/pitch-moment with interpolated CFD polars.
+    Supported CSV schemas (referenced to frontal area A_f and total length L):
+    - 1D longitudinal: ``alpha_deg, C_D, C_L, C_M``
+    - 2D full 6-DOF:   ``alpha_deg, beta_deg, C_D, C_L, C_M`` + optional ``C_Y, C_K, C_N``
+    Inherits added mass & rotational damping while replacing static hydrodynamic forces
+    and moments with interpolated CFD coefficients. Preserves exact 3-DOF symmetry at beta=0.
     """
 
     def __init__(self, vehicle: VehicleConfig) -> None:
@@ -374,26 +377,63 @@ class CsvCfdHydrodynamics(MyringRemusHydrodynamics):
         if not path.exists():
             raise FileNotFoundError(f"CFD lookup CSV not found: {path}")
 
-        alphas: list[float] = []
-        cds: list[float] = []
-        cls: list[float] = []
-        cms: list[float] = []
+        rows: list[dict[str, str]] = []
         with path.open("r", encoding="utf-8", newline="") as f:
             reader = csv.DictReader(f)
+            fieldnames = set(reader.fieldnames or [])
             for row in reader:
-                alphas.append(float(row["alpha_deg"]))
-                cds.append(float(row["C_D"]))
-                cls.append(float(row["C_L"]))
-                cms.append(float(row["C_M"]))
+                if not row or not row.get("alpha_deg"):
+                    continue
+                rows.append(row)
 
-        if len(alphas) < 2:
+        if len(rows) < 2:
             raise ValueError(f"CFD lookup table must contain at least 2 rows: {path}")
 
-        order = np.argsort(alphas)
-        self._alpha_deg = np.asarray(alphas, dtype=np.float64)[order]
-        self._cd = np.asarray(cds, dtype=np.float64)[order]
-        self._cl = np.asarray(cls, dtype=np.float64)[order]
-        self._cm = np.asarray(cms, dtype=np.float64)[order]
+        self._is_2d = "beta_deg" in fieldnames
+        if not self._is_2d:
+            alphas = np.array([float(r["alpha_deg"]) for r in rows], dtype=np.float64)
+            order = np.argsort(alphas)
+            self._alpha_deg = alphas[order]
+            self._cd = np.array([float(r["C_D"]) for r in rows], dtype=np.float64)[order]
+            self._cl = np.array([float(r["C_L"]) for r in rows], dtype=np.float64)[order]
+            self._cm = np.array([float(r["C_M"]) for r in rows], dtype=np.float64)[order]
+            self._interp_2d: dict[str, Any] = {}
+        else:
+            from scipy.interpolate import RegularGridInterpolator
+
+            a_vals = sorted({float(r["alpha_deg"]) for r in rows})
+            b_vals = sorted({float(r["beta_deg"]) for r in rows})
+            if len(a_vals) < 2 or len(b_vals) < 2:
+                raise ValueError("2D CFD CSV must have >= 2 unique alpha_deg and beta_deg values.")
+            a_idx = {v: i for i, v in enumerate(a_vals)}
+            b_idx = {v: i for i, v in enumerate(b_vals)}
+            shape = (len(a_vals), len(b_vals))
+
+            grids: dict[str, NDArray[np.float64]] = {
+                k: np.zeros(shape, dtype=np.float64)
+                for k in ("C_D", "C_Y", "C_L", "C_K", "C_M", "C_N")
+            }
+            for r in rows:
+                ia = a_idx[float(r["alpha_deg"])]
+                ib = b_idx[float(r["beta_deg"])]
+                grids["C_D"][ia, ib] = float(r["C_D"])
+                grids["C_L"][ia, ib] = float(r["C_L"])
+                grids["C_M"][ia, ib] = float(r["C_M"])
+                grids["C_Y"][ia, ib] = float(r["C_Y"]) if r.get("C_Y") else 0.0
+                grids["C_K"][ia, ib] = float(r["C_K"]) if r.get("C_K") else 0.0
+                grids["C_N"][ia, ib] = float(r["C_N"]) if r.get("C_N") else 0.0
+
+            self._alpha_bounds = (a_vals[0], a_vals[-1])
+            self._beta_bounds = (b_vals[0], b_vals[-1])
+            self._interp_2d = {
+                k: RegularGridInterpolator(
+                    (np.asarray(a_vals, dtype=np.float64), np.asarray(b_vals, dtype=np.float64)),
+                    grid,
+                    bounds_error=False,
+                    fill_value=None,
+                )
+                for k, grid in grids.items()
+            }
 
     def damping_wrench(
         self,
@@ -405,35 +445,75 @@ class CsvCfdHydrodynamics(MyringRemusHydrodynamics):
         sub = float(np.clip(submergence_fraction, 0.0, 1.0))
         d_scale = self.vehicle.hydrodynamics.drag_scale * sub
 
-        u, w = float(nu_r[0]), float(nu_r[2])
-        speed_xz = math.hypot(u, w)
-        if speed_xz < 1e-6:
+        u, v, w = float(nu_r[0]), float(nu_r[1]), float(nu_r[2])
+        speed = math.sqrt(u * u + v * v + w * w)
+        if speed < 1e-6:
             return base
 
         alpha_rad = math.atan2(w, abs(u) + 1e-9)
         alpha_deg = math.degrees(alpha_rad)
-        cd = float(np.interp(abs(alpha_deg), np.abs(self._alpha_deg), self._cd))
-        cl = float(np.interp(alpha_deg, self._alpha_deg, self._cl))
-        cm = float(np.interp(alpha_deg, self._alpha_deg, self._cm))
-
-        q_dyn = 0.5 * rho_kg_m3 * speed_xz * speed_xz * self._frontal_area_m2 * d_scale
         ca = math.cos(alpha_rad)
         sa = math.sin(alpha_rad)
         sign_u = 1.0 if u >= 0.0 else -1.0
 
-        # Replace surge drag and add CFD lift/pitch moment (LHS = opposite RHS fluid force)
+        if not self._is_2d:
+            speed_xz = math.hypot(u, w)
+            if speed_xz < 1e-6:
+                return base
+            cd = float(np.interp(abs(alpha_deg), np.abs(self._alpha_deg), self._cd))
+            cl = float(np.interp(alpha_deg, self._alpha_deg, self._cl))
+            cm = float(np.interp(alpha_deg, self._alpha_deg, self._cm))
+
+            q_dyn = 0.5 * rho_kg_m3 * speed_xz * speed_xz * self._frontal_area_m2 * d_scale
+            f_drag_x_lhs = q_dyn * (cd * ca - cl * sa) * sign_u
+            f_lift_z_lhs = q_dyn * (cd * sa + cl * ca)
+            m_pitch_lhs = -q_dyn * self.vehicle.geometry.length_m * cm
+
+            wrench = base.copy()
+            wrench[0] = (
+                f_drag_x_lhs + d_scale * self.vehicle.hydrodynamics.linear_surge_damping_n_s_m * u
+            )
+            wrench[2] = (
+                f_lift_z_lhs + d_scale * self.vehicle.hydrodynamics.linear_heave_damping_n_s_m * w
+            )
+            wrench[4] += m_pitch_lhs
+            return wrench
+
+        # 2D (alpha, beta) full 6-DOF CFD polar lookup
+        beta_rad = math.atan2(v, math.hypot(u, w) + 1e-9)
+        beta_deg = math.degrees(beta_rad)
+        a_q = float(np.clip(alpha_deg, self._alpha_bounds[0], self._alpha_bounds[1]))
+        b_q = float(np.clip(beta_deg, self._beta_bounds[0], self._beta_bounds[1]))
+        pt = np.array([[a_q, b_q]], dtype=np.float64)
+
+        cd = float(self._interp_2d["C_D"](pt)[0])
+        cy = float(self._interp_2d["C_Y"](pt)[0])
+        cl = float(self._interp_2d["C_L"](pt)[0])
+        ck = float(self._interp_2d["C_K"](pt)[0])
+        cm = float(self._interp_2d["C_M"](pt)[0])
+        cn = float(self._interp_2d["C_N"](pt)[0])
+
+        q_dyn = 0.5 * rho_kg_m3 * speed * speed * self._frontal_area_m2 * d_scale
+        length = self.vehicle.geometry.length_m
+
         f_drag_x_lhs = q_dyn * (cd * ca - cl * sa) * sign_u
         f_lift_z_lhs = q_dyn * (cd * sa + cl * ca)
-        m_pitch_lhs = -q_dyn * self.vehicle.geometry.length_m * cm
+        f_side_y_lhs = -q_dyn * cy
 
         wrench = base.copy()
         wrench[0] = (
             f_drag_x_lhs + d_scale * self.vehicle.hydrodynamics.linear_surge_damping_n_s_m * u
         )
+        if abs(beta_deg) > 1e-9 or abs(cy) > 1e-12:
+            wrench[1] = (
+                f_side_y_lhs + d_scale * self.vehicle.hydrodynamics.linear_sway_damping_n_s_m * v
+            )
         wrench[2] = (
             f_lift_z_lhs + d_scale * self.vehicle.hydrodynamics.linear_heave_damping_n_s_m * w
         )
-        wrench[4] += m_pitch_lhs
+        wrench[3] += -q_dyn * length * ck
+        wrench[4] += -q_dyn * length * cm
+        wrench[5] += -q_dyn * length * cn
         return wrench
 
 

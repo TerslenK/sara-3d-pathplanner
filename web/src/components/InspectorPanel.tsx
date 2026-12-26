@@ -108,6 +108,7 @@ export function InspectorPanel() {
   const gizmoMode = useEditorStore((s) => s.gizmoMode);
   const lockedWaypoints = useEditorStore((s) => s.lockedWaypoints);
 
+  const sensorSuiteId = useEditorStore((s) => s.sensorSuiteId);
   const finLayout = useEditorStore((s) => s.finLayout);
   const perfectState = useEditorStore((s) => s.perfectState);
   const strictLiteralTable = useEditorStore((s) => s.strictLiteralTable);
@@ -121,6 +122,9 @@ export function InspectorPanel() {
   const seed = useEditorStore((s) => s.seed);
   const simulating = useEditorStore((s) => s.simulating);
   const liveStreaming = useEditorStore((s) => s.liveStreaming);
+  const hilWatching = useEditorStore((s) => s.hilWatching);
+  const customCadFilename = useEditorStore((s) => s.customCadFilename);
+  const customCadSummary = useEditorStore((s) => s.customCadSummary);
   const simResult = useEditorStore((s) => s.simResult);
   const realLog = useEditorStore((s) => s.realLog);
 
@@ -137,6 +141,9 @@ export function InspectorPanel() {
   const setAnalyticsOpen = useEditorStore((s) => s.setAnalyticsOpen);
   const setCodeModalOpen = useEditorStore((s) => s.setCodeModalOpen);
   const loadArenaPreset = useEditorStore((s) => s.loadArenaPreset);
+  const loadVehiclePreset = useEditorStore((s) => s.loadVehiclePreset);
+  const importCadStl = useEditorStore((s) => s.importCadStl);
+  const clearCadStl = useEditorStore((s) => s.clearCadStl);
   const setVehicleOverride = useEditorStore((s) => s.setVehicleOverride);
   const resetVehicleOverrides = useEditorStore((s) => s.resetVehicleOverrides);
   const saveVehicleDesign = useEditorStore((s) => s.saveVehicleDesign);
@@ -156,6 +163,8 @@ export function InspectorPanel() {
   const runSimulation = useEditorStore((s) => s.runSimulation);
   const startLiveSimulation = useEditorStore((s) => s.startLiveSimulation);
   const stopLiveSimulation = useEditorStore((s) => s.stopLiveSimulation);
+  const startHilWatch = useEditorStore((s) => s.startHilWatch);
+  const stopHilWatch = useEditorStore((s) => s.stopHilWatch);
   const importRealCsv = useEditorStore((s) => s.importRealCsv);
   const clearRealLog = useEditorStore((s) => s.clearRealLog);
 
@@ -1022,6 +1031,36 @@ export function InspectorPanel() {
             {/* 3. Physics, Sensors & Environment */}
             <AccordionCard title="Physics & SIL Settings" badge={`${finLayout}-fins`}>
               <label className="field-label">
+                Vehicle Profile
+                <select
+                  className="field-select"
+                  value={vehicle?.vehicle_id ?? ""}
+                  onChange={(e) => void loadVehiclePreset(e.target.value)}
+                >
+                  {(presets?.vehicles ?? []).map((id) => (
+                    <option key={id} value={id}>
+                      {id}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="field-label">
+                Sensor Suite
+                <select
+                  className="field-select"
+                  value={sensorSuiteId}
+                  onChange={(e) => setSimParam("sensorSuiteId", e.target.value)}
+                >
+                  {(presets?.sensors ?? []).map((id) => (
+                    <option key={id} value={id}>
+                      {id}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="field-label">
                 Arena Preset
                 <select
                   className="field-select"
@@ -1161,7 +1200,7 @@ export function InspectorPanel() {
                 <button
                   className="btn-soft"
                   style={{ flex: 1 }}
-                  disabled={simulating || liveStreaming}
+                  disabled={simulating || liveStreaming || hilWatching}
                   onClick={() => void runSimulation()}
                 >
                   {simulating ? "Running..." : "Fast SIL"}
@@ -1170,10 +1209,10 @@ export function InspectorPanel() {
                   <button
                     className="btn-soft"
                     style={{ flex: 1 }}
-                    disabled={simulating}
+                    disabled={simulating || hilWatching}
                     onClick={startLiveSimulation}
                   >
-                    Live WS Stream
+                    Live WS
                   </button>
                 ) : (
                   <button
@@ -1181,10 +1220,29 @@ export function InspectorPanel() {
                     style={{ flex: 1 }}
                     onClick={stopLiveSimulation}
                   >
-                    Stop Stream
+                    Stop WS
                   </button>
                 )}
               </div>
+              {!hilWatching ? (
+                <button
+                  className="btn-soft"
+                  style={{ width: "100%", marginTop: 2 }}
+                  disabled={simulating || liveStreaming}
+                  onClick={startHilWatch}
+                  title="Listen for live frames from `sara-sim hil --gui-url http://127.0.0.1:8000`"
+                >
+                  Watch Live HIL Board (3D)
+                </button>
+              ) : (
+                <button
+                  className="btn-danger-ghost"
+                  style={{ width: "100%", marginTop: 2 }}
+                  onClick={stopHilWatch}
+                >
+                  Listening Live HIL · Click to Stop
+                </button>
+              )}
               <button
                 className="btn-soft"
                 style={{ width: "100%", marginTop: 2 }}
@@ -1386,6 +1444,41 @@ export function InspectorPanel() {
                       />
                     </label>
                   </div>
+                  <div style={{ display: "flex", gap: 6, marginTop: 4 }}>
+                    <label
+                      className="btn-soft"
+                      style={{ flex: 1, textAlign: "center", cursor: "pointer" }}
+                      title="Upload SolidWorks / Fusion360 .STL hull to slice volume & render in 3D"
+                    >
+                      <UploadIcon size={12} /> {customCadFilename ? "Replace .STL" : "Import CAD .STL"}
+                      <input
+                        type="file"
+                        accept=".stl"
+                        style={{ display: "none" }}
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) void importCadStl(f);
+                          e.target.value = "";
+                        }}
+                      />
+                    </label>
+                    {customCadFilename && (
+                      <button
+                        className="btn-danger-ghost"
+                        style={{ padding: "5px 9px" }}
+                        onClick={clearCadStl}
+                        title="Revert to procedural torpedo hull"
+                      >
+                        <CloseIcon size={12} />
+                      </button>
+                    )}
+                  </div>
+                  {customCadSummary && (
+                    <div className="status-pill ok" style={{ fontSize: 10.5, marginTop: 2 }}>
+                      <span>CAD: {customCadFilename}</span>
+                      <span>{customCadSummary}</span>
+                    </div>
+                  )}
                   <div style={{ display: "flex", gap: 6, marginTop: 4 }}>
                     <button
                       className="btn-soft"

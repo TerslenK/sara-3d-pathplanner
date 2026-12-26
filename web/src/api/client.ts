@@ -83,6 +83,7 @@ export const saraApi = {
     fin_layout: FinLayout;
     vehicle_overrides?: VehicleOverrides | null;
     arena_preset: string;
+    sensor_suite_id?: string;
     perfect_state: boolean;
     strict_literal_table: boolean;
     current_ned_mps: [number, number, number] | null;
@@ -115,6 +116,7 @@ export const saraApi = {
     fin_layout?: FinLayout | null;
     vehicle_overrides?: VehicleOverrides | null;
     arena_preset: string;
+    sensor_suite_id?: string;
     perfect_state?: boolean;
     parameters?: Record<string, [number, number]>;
     seed?: number;
@@ -136,8 +138,49 @@ export const saraApi = {
     return (await res.json()) as ImportedLogResponse;
   },
 
+  importVehicleStl: async (
+    file: File,
+    baseVehicleId: string
+  ): Promise<{
+    filename: string;
+    analysis: {
+      triangle_count: number;
+      length_m: number;
+      max_diameter_m: number;
+      enclosing_diameter_m: number;
+      displaced_volume_m3: number;
+      auto_scaled_mm_to_m: boolean;
+    };
+    vehicle: VehicleConfig;
+  }> => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("base_vehicle_id", baseVehicleId);
+    const res = await fetch("/api/vehicles/import-stl", { method: "POST", body: form });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+    }
+    return (await res.json()) as {
+      filename: string;
+      analysis: {
+        triangle_count: number;
+        length_m: number;
+        max_diameter_m: number;
+        enclosing_diameter_m: number;
+        displaced_volume_m3: number;
+        auto_scaled_mm_to_m: boolean;
+      };
+      vehicle: VehicleConfig;
+    };
+  },
+
   openLiveSimSocket: (): WebSocket => {
     const proto = window.location.protocol === "https:" ? "wss" : "ws";
     return new WebSocket(`${proto}://${window.location.host}/api/ws/simulate`);
+  },
+
+  openHilWatchSocket: (): WebSocket => {
+    const proto = window.location.protocol === "https:" ? "wss" : "ws";
+    return new WebSocket(`${proto}://${window.location.host}/api/ws/hil/watch`);
   }
 };

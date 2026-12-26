@@ -24,9 +24,13 @@ uv run sara-sim e5 --mode oat --workers 4 --output-dir outputs/e5
 uv run sara-sim e6 --mission configs/missions/t1_basic_nav.json --sil-csv outputs/t1.csv --output-dir outputs/e6
 uv run sara-sim export-schemas --output-dir outputs/schemas
 
-# Hardware-in-the-Loop (HIL) over UDP or USB-Serial (STM32 / Arduino / Pi / Jetson)
-uv run sara-sim hil --transport udp --mission configs/missions/z1a_depth_maneuver.json
+# Hardware-in-the-Loop (HIL) over UDP or USB-Serial (with optional live 3D GUI view)
+uv run sara-sim hil --transport udp --mission configs/missions/z1a_depth_maneuver.json --gui-url http://127.0.0.1:8000
 uv run sara-sim hil --transport serial --serial-port COM5 --baudrate 115200 --realtime
+
+# Auto System-ID (fit physics parameters to real pool/sea CSV log) & CAD .STL Hull Slicer
+uv run sara-sim calibrate --real-csv path/to/pool_log.csv --mapping configs/log_mappings/default_sd_mapping.yaml --output-dir outputs/calibration
+uv run sara-sim import-cad --stl path/to/sara_hull.stl --output-yaml configs/vehicles/sara_cad_hull.yaml
 ```
 
 ## 3D Mission Editor & Web GUI (Phase 2)
