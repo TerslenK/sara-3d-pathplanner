@@ -32,6 +32,7 @@ class PayloadModel:
         )
         self._rocket_cg_b = np.asarray(self.cfg.rocket_cg_b_m, dtype=np.float64)
         self._rocket_exit_b = np.asarray(self.cfg.rocket_exit_nose_b_m, dtype=np.float64)
+        self._tube_flood_cg_b = np.asarray(self.cfg.tube_flood_cg_b_m, dtype=np.float64)
         self._rocket_area_m2 = 0.25 * math.pi * (self.cfg.rocket_diameter_m**2)
         self._rocket_inertia = np.array(
             [
@@ -62,33 +63,38 @@ class PayloadModel:
     def current_mass_properties(
         self,
     ) -> tuple[float, NDArray[np.float64], NDArray[np.float64]]:
-        """Return instantaneous (mass_kg, r_cg_b_m, inertia_kg_m2) accounting for separation."""
+        """Return instantaneous (mass_kg, r_cg_b_m, inertia_kg_m2) with separation & tube flood."""
         if self._state.rocket_attached:
-            return (
-                self._base_mass_kg,
-                self._base_cg_b.copy(),
-                self._base_inertia.copy(),
+            m_cur = self._base_mass_kg
+            r_cg_cur = self._base_cg_b.copy()
+            i_cur = self._base_inertia.copy()
+        else:
+            m_r = self.cfg.rocket_mass_kg
+            m_cur = max(1.0, self._base_mass_kg - m_r)
+            # Rigid-body mass conservation about fixed body origin O_b (Spec Rule 3.4.13)
+            r_cg_cur = (self._base_mass_kg * self._base_cg_b - m_r * self._rocket_cg_b) / m_cur
+
+            # Remove rocket point-mass parallel-axis contribution from I_o
+            r_sq = float(np.dot(self._rocket_cg_b, self._rocket_cg_b))
+            i_rocket_o = m_r * (r_sq * np.eye(3) - np.outer(self._rocket_cg_b, self._rocket_cg_b))
+            i_cur = self._base_inertia - i_rocket_o
+            # Keep strictly positive definite even for extreme custom configs
+            eigvals = np.linalg.eigvalsh(i_cur)
+            if float(np.min(eigvals)) <= 1e-4:
+                i_cur = 0.5 * self._base_inertia
+
+        # Entrained water mass inside open nose launch tube (added-weight naval architecture model)
+        m_flood = self._state.tube_flood_fraction * self.cfg.tube_flood_water_mass_kg
+        if m_flood > 1e-9:
+            m_tot = m_cur + m_flood
+            r_cg_tot = (m_cur * r_cg_cur + m_flood * self._tube_flood_cg_b) / m_tot
+            rf_sq = float(np.dot(self._tube_flood_cg_b, self._tube_flood_cg_b))
+            i_flood = m_flood * (
+                rf_sq * np.eye(3) - np.outer(self._tube_flood_cg_b, self._tube_flood_cg_b)
             )
+            return (m_tot, r_cg_tot, i_cur + i_flood)
 
-        m_r = self.cfg.rocket_mass_kg
-        m_new = max(1.0, self._base_mass_kg - m_r)
-        # Rigid-body mass conservation about fixed body origin O_b (Spec Rule 3.4.13)
-        r_cg_new = (self._base_mass_kg * self._base_cg_b - m_r * self._rocket_cg_b) / m_new
-
-        # Remove rocket point-mass parallel-axis contribution from I_o
-        rx, ry, rz = (
-            float(self._rocket_cg_b[0]),
-            float(self._rocket_cg_b[1]),
-            float(self._rocket_cg_b[2]),
-        )
-        r_sq = rx * rx + ry * ry + rz * rz
-        i_rocket_o = m_r * (r_sq * np.eye(3) - np.outer(self._rocket_cg_b, self._rocket_cg_b))
-        i_new = self._base_inertia - i_rocket_o
-        # Keep strictly positive definite even for extreme custom configs
-        eigvals = np.linalg.eigvalsh(i_new)
-        if float(np.min(eigvals)) <= 1e-4:
-            i_new = 0.5 * self._base_inertia
-        return (m_new, r_cg_new, i_new)
+        return (m_cur, r_cg_cur, i_cur)
 
     def external_wrench_body(
         self,
@@ -303,6 +309,28 @@ class PayloadModel:
                 1.0, self._state.hatch_open_fraction + rate * dt_s
             )
         self._state.hatch_fully_open = self._state.hatch_open_fraction >= 0.99
+
+        # Nose launch-tube free-flooding / draining dynamics when hatch is open
+        if self.cfg.tube_flood_water_mass_kg > 0.0 and dt_s > 0.0:
+            R_b_n_now = quat_to_rotation_matrix(vehicle_state.quat_b_to_n)
+            nose_pos_ned = vehicle_state.pos_ned_m + R_b_n_now @ self._rocket_exit_b
+            zeta_nose = (
+                surface_elevation_fn(float(nose_pos_ned[0]), float(nose_pos_ned[1]))
+                if surface_elevation_fn is not None
+                else 0.0
+            )
+            nose_sub = float(np.clip((float(nose_pos_ned[2]) - zeta_nose + 0.03) / 0.08, 0.0, 1.0))
+            target_flood = self._state.hatch_open_fraction * nose_sub
+            tau_f = self.cfg.tube_flood_time_constant_s
+            alpha_f = 1.0 - math.exp(-dt_s / tau_f)
+            self._state.tube_flood_fraction = float(
+                np.clip(
+                    self._state.tube_flood_fraction
+                    + alpha_f * (target_flood - self._state.tube_flood_fraction),
+                    0.0,
+                    1.0,
+                )
+            )
 
         if rocket_release_cmd and self._state.rocket_attached:
             if not self._state.hatch_fully_open:

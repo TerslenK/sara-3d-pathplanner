@@ -1,0 +1,68 @@
+schema_version: "1.0.0"
+suite_id: "realistic_field_suite"
+sensors:
+  - sensor_id: "safety_discrete"
+    plugin: "discrete_safety"
+    enabled: true
+    rate_hz: 50.0
+    delay_s: 0.01
+    params:
+      nominal_voltage_v: 16.4
+      idle_current_a: 1.9
+      drivetrain_efficiency: 0.70
+      battery_capacity_ah: 8.0
+      internal_resistance_ohm: 0.055
+
+  - sensor_id: "imu_main"
+    plugin: "imu_ahrs"
+    enabled: true
+    rate_hz: 50.0
+    delay_s: 0.015
+    params:
+      accel_noise_std_mps2: 0.05
+      accel_bias_init_mps2: [0.02, -0.015, 0.02]
+      accel_bias_rw_std: 0.0008
+      gyro_noise_std_rad_s: 0.005
+      gyro_bias_init_rad_s: [0.0015, -0.0012, 0.002]
+      gyro_bias_rw_std: 0.00008
+      mag_noise_std_ut: 0.45
+      enable_iron_distortion: true
+      hard_iron_offset_ut: [0.8, -0.6, 0.4]
+      soft_iron_matrix:
+        - [1.02, 0.01, 0.0]
+        - [0.01, 0.98, 0.0]
+        - [0.0, 0.0, 1.01]
+      enable_thruster_emi: true
+      thruster_emi_ut_at_max_rpm: [0.0, 2.2, 1.1]
+      current_emi_ut_per_amp: [0.0, 0.08, 0.04]
+      rpm_vibration_accel_mps2: 0.18
+      rpm_vibration_gyro_rad_s: 0.008
+      dropout_prob: 0.015
+      provide_ahrs_euler: true
+      ahrs_roll_pitch_noise_deg: 0.45
+      ahrs_yaw_noise_deg: 0.90
+      quantization_gyro_rad_s: 0.0005
+
+  - sensor_id: "depth_ms5837"
+    plugin: "pressure_depth"
+    enabled: true
+    rate_hz: 50.0
+    delay_s: 0.015
+    params:
+      lever_arm_b_m: [0.18, 0.0, 0.0]
+      noise_std_m: 0.015
+      surface_tare_bias_m: 0.010
+      quantization_m: 0.002
+      bernoulli_cp: -0.22
+      dropout_prob: 0.015
+
+  - sensor_id: "prop_tach_speed"
+    plugin: "prop_speed"
+    enabled: true
+    rate_hz: 50.0
+    delay_s: 0.015
+    params:
+      rpm_noise_std: 12.0
+      rpm_quantization: 1.0
+      speed_noise_std_mps: 0.05
+      speed_scale_error: 0.98

@@ -210,6 +210,9 @@ class ActuatorState:
     fin_moments_body_nm: NDArray[np.float64] = field(
         default_factory=lambda: np.zeros(3, dtype=np.float64)
     )
+    fin_hinge_moments_nm: NDArray[np.float64] = field(
+        default_factory=lambda: np.zeros(4, dtype=np.float64)
+    )
 
 
 @dataclass(slots=True)
@@ -269,6 +272,7 @@ class PayloadState:
     rocket_release_time_s: float | None = None
     hatch_collision: bool = False
     recoil_active: bool = False
+    tube_flood_fraction: float = 0.0
     rocket_flight: RocketFlightState | None = None
 
 

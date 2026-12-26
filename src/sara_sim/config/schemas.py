@@ -184,6 +184,26 @@ class PropulsionConfig(BaseModel):
         default=260.0,
         description="ESC/motor peak mechanical shaft power ceiling [W] preventing bollard spikes.",
     )
+    esc_deadband_rpm: float = Field(
+        ge=0.0,
+        default=0.0,
+        description="ESC zero/startup deadband below which commanded RPM outputs 0 [RPM].",
+    )
+    nominal_bus_voltage_v: float = Field(
+        gt=0.0,
+        default=16.4,
+        description="Nominal 4S LiPo bus voltage for BLDC RPM and ESC power scaling [V].",
+    )
+    enable_voltage_coupling: bool = Field(
+        default=True,
+        description="Scale ceiling RPM & ESC shaft power with live battery bus voltage sag.",
+    )
+    swirl_inflow_factor: float = Field(
+        ge=0.0,
+        le=0.5,
+        default=0.0,
+        description="Tangential propeller slipstream swirl coupling onto tail fins.",
+    )
 
 
 class FinConfig(BaseModel):
@@ -205,6 +225,33 @@ class FinConfig(BaseModel):
     servo_time_constant_s: float = Field(ge=0.0, default=0.05)
     servo_delay_s: float = Field(ge=0.0, default=0.02)
     effectiveness_scale: float = Field(gt=0.0, default=1.0)
+    body_interference_factor: float = Field(
+        ge=0.5,
+        le=2.0,
+        default=1.0,
+        description="Slender-body fin upwash interference factor K_W(B) (>1 amplifies crossflow).",
+    )
+    fin_hinge_offset_chord_frac: float = Field(
+        ge=0.0,
+        le=0.5,
+        default=0.12,
+        description="Aerodynamic center offset aft of fin hinge shaft as fraction of mean chord.",
+    )
+    servo_max_torque_nm: float = Field(
+        ge=0.0,
+        default=0.0,
+        description="Servo stall torque at nominal voltage [N*m] (0 = unlimited ideal servo).",
+    )
+    servo_backlash_deg: float = Field(
+        ge=0.0,
+        le=5.0,
+        default=0.0,
+        description="Mechanical gear backlash deadband width [deg] (peak-to-peak).",
+    )
+    fin_trim_bias_deg: tuple[float, float, float, float] = Field(
+        default=(0.0, 0.0, 0.0, 0.0),
+        description="Fixed mechanical mounting misalignment bias per fin [deg].",
+    )
 
 
 class PayloadConfig(BaseModel):
@@ -255,6 +302,20 @@ class PayloadConfig(BaseModel):
         gt=0.0,
         default=0.00022,
         description="Rocket axial roll moment of inertia I_xx [kg*m^2].",
+    )
+    tube_flood_water_mass_kg: float = Field(
+        ge=0.0,
+        default=0.0,
+        description="Max entrained water mass flooding open nose launch tube when submerged [kg].",
+    )
+    tube_flood_time_constant_s: float = Field(
+        gt=0.0,
+        default=0.60,
+        description="First-order flooding/draining time constant of nose launch tube [s].",
+    )
+    tube_flood_cg_b_m: tuple[float, float, float] = Field(
+        default=(0.36, 0.0, 0.0),
+        description="Centroid of entrained water in nose launch tube in body frame [m].",
     )
 
 

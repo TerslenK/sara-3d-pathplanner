@@ -208,6 +208,7 @@ class SimulationRunner:
         current_cmd = ActuatorCmd()
         complete_time_s: float | None = None
         payload_state = self.plant.payload.state
+        latest_bus_v: float | None = None
 
         for step_idx in range(n_steps):
             if step_idx % self.ctrl_stride == 0:
@@ -271,7 +272,12 @@ class SimulationRunner:
                     ):
                         break
 
-            state, _, payload_state, _ = self.plant.step(state, current_cmd, self.dt_sim_s)
+                latest_bus_v = (
+                    sensor_frame.battery_voltage_v if sensor_frame.battery_voltage_v > 0.0 else None
+                )
+            state, _, payload_state, _ = self.plant.step(
+                state, current_cmd, self.dt_sim_s, bus_voltage_v=latest_bus_v
+            )
 
         # Compute vehicle net buoyancy in scenario water density for T1.4 Rule 6.5.4
         rho = self.env_model.config.water_density_kg_m3

@@ -17,6 +17,7 @@ from sara_sim.config import (
     load_sensor_suite_config,
     load_vehicle_config,
 )
+from sara_sim.hil import HILSimulationRunner, SerialHILTransport, UdpHILTransport
 from sara_sim.planning import CubicSpline3D, mirror_mission_turn_direction
 from sara_sim.simulation import SimulationRunner
 
@@ -168,6 +169,69 @@ def _cmd_export_schemas(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_hil(args: argparse.Namespace) -> int:
+    vehicle = load_vehicle_config(args.vehicle)
+    rules = load_competition_rules(args.rules)
+    mission = load_mission_config(args.mission)
+    sensor_cfg = load_sensor_suite_config(args.sensors)
+
+    if args.transport == "udp":
+        transport = UdpHILTransport(
+            listen_host=args.listen_host,
+            listen_port=args.listen_port,
+            remote_host=args.remote_host,
+            remote_port=args.remote_port,
+        )
+        print(
+            f"SARA HIL UDP listening on {args.listen_host}:{args.listen_port} "
+            f"-> board at {args.remote_host}:{args.remote_port}"
+        )
+    else:
+        if not args.serial_port:
+            print("Error: --serial-port is required when --transport serial", file=sys.stderr)
+            return 2
+        transport = SerialHILTransport(
+            port=args.serial_port,
+            baudrate=args.baudrate,
+            timeout_s=args.timeout_s,
+        )
+        print(f"SARA HIL Serial connected on {args.serial_port} @ {args.baudrate} baud")
+
+    with transport:
+        runner = HILSimulationRunner(
+            vehicle=vehicle,
+            mission=mission,
+            rules=rules,
+            transport=transport,
+            sensor_suite_config=sensor_cfg,
+            seed=args.seed,
+        )
+        res = runner.run(
+            run_id=args.run_id,
+            max_sim_time_s=args.max_duration_s,
+            reply_timeout_s=args.timeout_s,
+            realtime=bool(args.realtime),
+            csv_output_path=args.output_csv,
+        )
+
+    print(
+        f"HIL Complete: rx={res.packets_received}/{res.packets_sent}, "
+        f"dropped={res.dropped_packets}, mean_rtt={res.mean_rtt_ms:.2f} ms, "
+        f"max_rtt={res.max_rtt_ms:.2f} ms, watchdog_aborted={res.watchdog_aborted}"
+    )
+    if res.evaluation is not None:
+        status = "PASS" if res.evaluation.passed else "FAIL"
+        print(
+            f"[{status}] {res.evaluation.mission_type} Score: "
+            f"{res.evaluation.total_score}/{res.evaluation.max_score}"
+        )
+    if args.output_csv:
+        print(f"Telemetry saved to: {args.output_csv}")
+    return (
+        0 if (not res.watchdog_aborted and (res.evaluation is None or res.evaluation.passed)) else 2
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="sara-sim",
@@ -228,6 +292,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp = sub.add_parser("export-schemas", help="Export Pydantic v2 JSON Schemas.")
     p_exp.add_argument("--output-dir", default="outputs/schemas")
     p_exp.set_defaults(func=_cmd_export_schemas)
+
+    # hil
+    p_hil = sub.add_parser(
+        "hil",
+        help="Run Hardware-in-the-Loop (HIL) bridge over UDP or USB-Serial.",
+    )
+    p_hil.add_argument("--transport", choices=["udp", "serial"], default="udp")
+    p_hil.add_argument("--listen-host", default="127.0.0.1")
+    p_hil.add_argument("--listen-port", type=int, default=9001)
+    p_hil.add_argument("--remote-host", default="127.0.0.1")
+    p_hil.add_argument("--remote-port", type=int, default=9002)
+    p_hil.add_argument("--serial-port", default=None, help="e.g. COM5 or /dev/ttyACM0")
+    p_hil.add_argument("--baudrate", type=int, default=115200)
+    p_hil.add_argument("--realtime", action="store_true", help="Pace simulation at 1x wall clock.")
+    p_hil.add_argument("--timeout-s", type=float, default=0.25)
+    p_hil.add_argument("--max-duration-s", type=float, default=None)
+    p_hil.add_argument("--mission", default="configs/missions/z1a_depth_maneuver.json")
+    p_hil.add_argument("--vehicle", default="configs/vehicles/sara_realistic_field.yaml")
+    p_hil.add_argument("--rules", default="configs/competition_rules/teknofest_2027_sea.json")
+    p_hil.add_argument("--sensors", default="configs/sensors/realistic_field_suite.yaml")
+    p_hil.add_argument("--seed", type=int, default=42)
+    p_hil.add_argument("--run-id", default="hil_run")
+    p_hil.add_argument("--output-csv", default=None)
+    p_hil.set_defaults(func=_cmd_hil)
 
     return parser
 

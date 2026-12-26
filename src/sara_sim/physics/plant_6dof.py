@@ -134,6 +134,7 @@ class Plant6DOF:
         self.surface_model = FreeSurfaceModel(vehicle)
         self.actuators = ActuatorModel(vehicle, dt_delay_ref_s=dt_delay_ref_s)
         self.payload = PayloadModel(vehicle)
+        self._last_hinge_moments_nm = np.zeros(4, dtype=np.float64)
 
     def reset(
         self,
@@ -145,6 +146,7 @@ class Plant6DOF:
         self.actuators.reset(prop_rpm=prop_rpm, fin_deflections_rad=fin_deflections_rad)
         self.payload.reset()
         self.environment.reset(seed=env_seed)
+        self._last_hinge_moments_nm = np.zeros(4, dtype=np.float64)
 
     def evaluate_matrices(
         self,
@@ -447,10 +449,16 @@ class Plant6DOF:
         cmd: ActuatorCmd,
         dt_s: float,
         include_roll_torque: bool | None = None,
+        bus_voltage_v: float | None = None,
     ) -> tuple[VehicleState, ActuatorState, PayloadState, EnvironmentState]:
         """Advance environment, actuators, payload, and 6-DOF dynamics by ``dt_s`` via RK4."""
         self.environment.step(dt_s)
-        self.actuators.step_dynamics(cmd, dt_s)
+        self.actuators.step_dynamics(
+            cmd,
+            dt_s,
+            bus_voltage_v=bus_voltage_v,
+            hinge_moments_nm=self._last_hinge_moments_nm,
+        )
         env_now = self.environment.sample(state.pos_ned_m, state.time_s)
         payload_state = self.payload.step(
             vehicle_state=state,
@@ -485,4 +493,5 @@ class Plant6DOF:
         mats_next = self.evaluate_matrices(
             next_state, env_state=env_next, include_roll_torque=include_roll_torque
         )
+        self._last_hinge_moments_nm = mats_next.actuator_state.fin_hinge_moments_nm.copy()
         return (next_state, mats_next.actuator_state, payload_state, env_next)
